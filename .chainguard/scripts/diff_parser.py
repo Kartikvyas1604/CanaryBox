@@ -113,7 +113,16 @@ def resolve_base_ref(repo_root: Path, explicit_base: str | None = None) -> str |
     )
     for env_base in env_candidates:
         if env_base and _git_ok(repo_root, ["rev-parse", "--verify", "--quiet", f"{env_base}^{{commit}}"]) is not None:
-            return env_base
+            # CI env vars carry a BRANCH NAME (e.g. GITHUB_BASE_REF=main).
+            # Diffing the branch tip directly would include commits main
+            # gained after the PR branched — use the fork point instead.
+            fork = _git_ok(repo_root, ["merge-base", "HEAD", env_base])
+            head_sha = (_git_ok(repo_root, ["rev-parse", "HEAD"]) or "").strip()
+            if fork and fork.strip() and fork.strip() != head_sha:
+                return fork.strip()
+            # Fork point equals HEAD (env ref names the current branch):
+            # a base of HEAD would diff nothing — skip to the next strategy.
+            continue
 
     # Local branches are a fallback only when origin refs are absent
     # (e.g. detached /work checkouts).  Never consult the CURRENT branch:

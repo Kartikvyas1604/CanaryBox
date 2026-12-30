@@ -490,6 +490,26 @@ class TestBaseResolution(TempRepoTestCase):
             else:
                 os.environ["GITHUB_BASE_REF"] = previous
 
+    def test_github_base_ref_branch_uses_fork_point(self) -> None:
+        """GITHUB_BASE_REF is a branch name (main).  Diffing main's tip
+        directly would scan commits main gained AFTER the PR branched."""
+        run_git(self.tmp, "commit", "-qm", "base", "--allow-empty")
+        base_sha = run_git(self.tmp, "rev-parse", "HEAD")
+        run_git(self.tmp, "checkout", "-qb", "pr")
+        self.commit({"requirements.txt": "requests==2.31.0\n"}, "pr work")
+        run_git(self.tmp, "checkout", "-q", "-")
+        self.commit({"README.md": "post-branch main work\n"}, "main advanced")
+        previous = os.environ.get("GITHUB_BASE_REF")
+        os.environ["GITHUB_BASE_REF"] = "main"
+        try:
+            # Must resolve to the fork point (base_sha), not main's tip.
+            self.assertEqual(resolve_base_ref(self.tmp), base_sha)
+        finally:
+            if previous is None:
+                os.environ.pop("GITHUB_BASE_REF", None)
+            else:
+                os.environ["GITHUB_BASE_REF"] = previous
+
     def test_origin_merge_base_wins_over_merge_parent(self) -> None:
         """A historical merge commit on an attached branch must NOT use
         parent-2 (that would over-diff everything since the branch point)."""
