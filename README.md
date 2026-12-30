@@ -1,6 +1,6 @@
 # CanaryBox 🐤📦
 
-**Zero-Trust Supply-Chain Detonation & AI-Slopsquatting Gate — a self-contained, zero-config `.chainguard/` check for Chainguard Checks (and standalone CI security gate).**
+**Zero-Trust Supply-Chain Detonation & AI-Slopsquatting Gate — a self-contained, zero-config `.chainguard/` check for Chainguard Checks (and standalone CI security gate). Proven live on Chainguard's microVM: fast path passes in 7 s, and an AI-slopsquatted dependency is blocked in 13 s with an exact `file:line` annotation and all five telemetry layers active.**
 
 CanaryBox diffs every pull request for **newly added or updated npm and PyPI dependencies** (direct and transitive, 7 manifest/lockfile formats), audits them for **AI slopsquatting and typosquatting against the live official registries**, then **detonates each one at install-time AND import-time** inside an isolated per-package sandbox under kernel syscall tracing (`strace`) with zero-false-positive canary credentials — and emits exact `file:line` PR annotations plus an **MCP-ready remediation payload** that lets Claude Code, Codex, or any coding agent fix the PR on the first retry.
 
