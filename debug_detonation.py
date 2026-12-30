@@ -1,4 +1,4 @@
-"""One-off Chainguard diagnostic: discover the npm install-scripts override."""
+"""One-off Chainguard diagnostic v4: npmrc variants + approval inspection."""
 import json
 import os
 import subprocess
@@ -8,26 +8,26 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / ".chainguard" / "scripts"))
 
-def run(cmd, env, cwd, timeout=60):
+def run(cmd, env, cwd, timeout=90):
     proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout)
-    return proc.returncode, (proc.stdout or "")[-800:], (proc.stderr or "")[-800:]
+    return proc.returncode, (proc.stdout or "")[-900:], (proc.stderr or "")[-900:]
 
-print("=== npm version / config ===")
-env = {k: v for k, v in os.environ.items()}
-code, out, err = run(["npm", "--version"], env, Path.cwd())
-print("npm --version:", out.strip(), err.strip())
+print("=== npm install-scripts ls (approval store shape) ===")
+code, out, err = run(["npm", "install-scripts", "ls"], dict(os.environ), Path.cwd())
+print("exit:", code)
+print(out[-600:])
+print(err[-300:])
 
-code, out, err = run(["npm", "config", "list"], env, Path.cwd())
-print("--- npm config list ---")
-print(out[-1500:])
+print("=== npm help install-scripts ===")
+code, out, err = run(["npm", "help", "install-scripts"], dict(os.environ), Path.cwd())
+print((out or err)[-1200:])
 
 fixture = Path.cwd() / "tests" / "fixtures" / "npm-cred-stealer"
 sandbox = Path(tempfile.mkdtemp(prefix="cbx-diag-"))
-allow_field = None  # set per attempt below
 (sandbox / "package.json").write_text(json.dumps({"name": "diag", "private": True}))
 home = Path(tempfile.mkdtemp(prefix="cbx-diag-home-"))
 hook_log = sandbox / "hook.jsonl"
-env = {
+base_env = {
     "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
     "HOME": str(home),
     "TMPDIR": "/tmp",
@@ -41,22 +41,20 @@ def canary_hits():
     except OSError:
         return 0
 
+install_cmd = ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"]
 attempts = [
-    ("field-pkg-name", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {"ALLOW_SCRIPTS_FIELD": "npm-cred-stealer"}),
-    ("field-star", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {"ALLOW_SCRIPTS_FIELD": "*"}),
+    ("npmrc-kebab-name", "allow-scripts=npm-cred-stealer\n"),
+    ("npmrc-kebab-star", "allow-scripts=*\n"),
+    ("npmrc-camel-name", "allowScripts=npm-cred-stealer\n"),
+    ("npmrc-true-name", "allow-scripts=true\n"),
 ]
-for name, cmd, extra_env in attempts:
-    field = extra_env.pop("ALLOW_SCRIPTS_FIELD", None)
-    (sandbox / "package.json").write_text(json.dumps({
-        "name": "diag", "private": True,
-        **({"allowScripts": [field]} if field else {}),
-    }))
+for name, npmrc in attempts:
     hook_log.write_text("")
-    attempt_env = {**env, **extra_env}
-    code, out, err = run(cmd, attempt_env, sandbox)
+    (sandbox / ".npmrc").write_text(npmrc)
+    code, out, err = run(install_cmd, base_env, sandbox)
     hits = canary_hits()
     print(f"=== ATTEMPT {name}: exit={code} canary_hits={hits}")
     if err:
-        print(f"  stderr: {err.strip()[:400]!r}")
+        print(f"  stderr: {err.strip()[:350]!r}")
     if hits:
-        print(f"  *** SCRIPTS RAN — canary read captured ***")
+        print("  *** SCRIPTS RAN ***")
