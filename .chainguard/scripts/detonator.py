@@ -345,11 +345,26 @@ def detonate_npm_package(
         install_strace_log = logs_dir / "strace-install.log"
         import_strace_log = logs_dir / "strace-import.log"
 
+        spec = _npm_install_spec(pkg, repo_root)
+        # npm >= 12 gates lifecycle scripts behind an allowScripts policy
+        # (RFC npm/rfcs#868) and blocks them by default.  Detonation
+        # exists to RUN these scripts inside a disposable sandbox, so the
+        # policy allows exactly this package: the resolved file: spec for
+        # local dependencies (npm matches local deps by their resolved
+        # path), the bare name for registry ones.  npm 10 and older
+        # ignore the unknown manifest field harmlessly.
+        allow_scripts_key = spec if spec.startswith("file:") else pkg.name
         (sandbox / "package.json").write_text(
-            json.dumps({"name": "canarybox-sandbox", "private": True, "version": "0.0.0"}),
+            json.dumps(
+                {
+                    "name": "canarybox-sandbox",
+                    "private": True,
+                    "version": "0.0.0",
+                    "allowScripts": {allow_scripts_key: True},
+                }
+            ),
             encoding="utf-8",
         )
-        spec = _npm_install_spec(pkg, repo_root)
         env = build_sandbox_env(canary_home, hooks_dir, install_hook_log, "npm", shim_path=shim_path)
 
         before_home = snapshot_paths([canary_home])
