@@ -23,6 +23,7 @@ print(out[-1500:])
 
 fixture = Path.cwd() / "tests" / "fixtures" / "npm-cred-stealer"
 sandbox = Path(tempfile.mkdtemp(prefix="cbx-diag-"))
+allow_field = None  # set per attempt below
 (sandbox / "package.json").write_text(json.dumps({"name": "diag", "private": True}))
 home = Path(tempfile.mkdtemp(prefix="cbx-diag-home-"))
 hook_log = sandbox / "hook.jsonl"
@@ -41,12 +42,15 @@ def canary_hits():
         return 0
 
 attempts = [
-    ("baseline-blocked", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {}),
-    ("flag-allow-scripts", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"--allow-scripts=npm-cred-stealer", f"file:{fixture}"], {}),
-    ("env-allow-scripts", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {"npm_config_allow_scripts": "npm-cred-stealer"}),
-    ("env-allow-scripts-star", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {"npm_config_allow_scripts": "*"}),
+    ("field-pkg-name", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {"ALLOW_SCRIPTS_FIELD": "npm-cred-stealer"}),
+    ("field-star", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {"ALLOW_SCRIPTS_FIELD": "*"}),
 ]
 for name, cmd, extra_env in attempts:
+    field = extra_env.pop("ALLOW_SCRIPTS_FIELD", None)
+    (sandbox / "package.json").write_text(json.dumps({
+        "name": "diag", "private": True,
+        **({"allowScripts": [field]} if field else {}),
+    }))
     hook_log.write_text("")
     attempt_env = {**env, **extra_env}
     code, out, err = run(cmd, attempt_env, sandbox)
