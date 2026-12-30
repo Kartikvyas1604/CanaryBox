@@ -129,7 +129,7 @@ python3 .chainguard/scripts/canarybox.py [--base REF] [--head REF] [--strict]
 
 ---
 
-## Tests — 212 automated tests, zero mocks
+## Tests — 216 automated tests, zero mocks
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -137,7 +137,7 @@ python3 -m unittest discover -s tests -v
 
 - `tests/test_diff_parser.py` — all 7 manifest/lockfile formats over **real git repos**, monorepos, line numbers, multi-commit PR base resolution with fork-point semantics (36 tests)
 - `tests/test_registry_audit.py` — Damerau-Levenshtein, 404s, age thresholds, live registry audits, npm: alias auditing of the real install target (23)
-- `tests/test_analyzer.py` — real-shaped strace lines, JSONL hooks, CBX-001..006 outcomes, URL-spec detonation safety, determinism (58)
+- `tests/test_analyzer.py` — real-shaped strace lines, JSONL hooks, CBX-001..006 outcomes, URL-spec detonation safety, bracketed-IPv6 matching, shim.execve pipe-to-shell, determinism (62)
 - `tests/test_detonator.py` — env scrubbing, process-group lifecycle, strace probe honesty, local-path resolution, PyPI import discovery, the exact Stage B import script (18)
 - `tests/test_canary_env.py` — honeypot planting, snapshot diffing, benign-prefix FP filters (14)
 - `tests/test_reporter.py` — annotation protocol, ≤ 3,500-byte budget, schema 2.0, GITHUB_STEP_SUMMARY rendering (23)
