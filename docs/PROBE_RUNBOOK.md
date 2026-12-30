@@ -52,13 +52,30 @@ The cmd form was additionally smoke-tested: the `sh -c` string resolves
 
 ## Phase 2 — Gate 3: probe PR (10 min)
 
-Create `.chainguard/ci/probe.yaml` **on a test branch** (never merge it;
-delete it after).  NOTE: this file intentionally uses `cmd:` — the same
-field the production workflow uses — because the exact schema field
-(`cmd` vs `script`) is itself something the Hour-1 probe must confirm
-against `chainctl checks validate .`; the two sources in the original
-spec disagreed, so mirror the production file and let the validator
-settle it:
+**FAST PATH — sandbox-plane run, NO GitHub PR needed (recommended first):**
+`chainctl` can execute the check on Chainguard's own sandbox plane
+directly from a local commit, advisory:
+
+```bash
+chainctl auth login --audience https://console-api.enforce.dev   # browser sign-in (you)
+chainctl checks accept-terms                                     # if prompted
+chainctl checks run .                                            # live microVM run
+chainctl checks describe / chainctl checks logs / chainctl checks events   # evidence
+chainctl checks egress                                           # verify off-list refusals
+```
+
+This answers — without opening a single PR — whether Wolfi packages
+resolve, whether `PROBE_STRACE=OK/BLOCKED`, and the real boot + fast-path
+time with `gcc`+`glibc-dev`. Record the outputs in VERIFICATION.md Gate 3.
+(A `--parent` group is required: pass `--parent <group>` or set
+`$CHAINCTL_SANDBOX_GROUP`.)
+
+**PR path** (also validates the PR-integration UI): create
+`.chainguard/ci/probe.yaml` **on a test branch** (never merge it; delete
+it after). NOTE: use `cmd:` — the same field the production workflow
+uses; a string `cmd:` is safe-split with NO shell behind it, so shell
+syntax requires the explicit `[sh, -c, ...]` form (caught by the real
+`chainctl checks validate .` run — see Gate 1):
 
 ```yaml
 version: 1

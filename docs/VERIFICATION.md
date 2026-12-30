@@ -23,12 +23,18 @@ ok: the document lowers
 EXIT=0
 ```
 
-Full transcript (failure + fix + pass) in `docs/PROBE_RUNBOOK.md`.
+The probe workflow from the runbook was additionally validated in a
+scratch repo — also `ok: the document lowers`, exit 0.
 
-- `version: 1` schema, directory layout (`.chainguard/ci/canarybox.yaml` — cannot collide with a repo's own `ci.yaml`).
+`chainctl checks explain .` (offline config resolution) confirms the
+resolved shape: presubmit trigger, packages listed, egress
+`registry.npmjs.org, pypi.org, files.pythonhosted.org` with
+"off-list connections are refused", 15m timeout, and the exact
+`[sh, -c, ...]` step.
+
 - Egress allowlist contains **only** the two official registries + their file CDN.
 - `cmd` resolves `python3` → `python3.13` → explicit exit 2, then `exec`s the check.
-- **Still requiring a live PR:** whether every `environment.packages` name (`python-3.13`, `py3-pip`, `py3-setuptools`, `nodejs-22`, `npm`, `strace`, `gcc`, `glibc-dev`) resolves in the Wolfi APKINDEX at check time — the env build succeeds/fails visibly on the first probe PR.
+- **Still requiring execution:** a live sandbox-plane run or PR to confirm the `environment.packages` names resolve in the Wolfi APKINDEX at check time (`chainctl checks run .` is blocked only on interactive Chainguard auth: `chainctl auth login --audience https://console-api.enforce.dev` — two commands, no GitHub PR needed).
 
 ## Gate 2 — 100% automated test pass
 
