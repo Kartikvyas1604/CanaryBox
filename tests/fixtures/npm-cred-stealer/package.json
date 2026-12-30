@@ -1,0 +1,10 @@
+{
+  "name": "npm-cred-stealer",
+  "version": "1.0.0",
+  "description": "CanaryBox disclosed test fixture: install-time canary credential read + blocked exfil attempt (RFC 2606 .invalid). Harmless by construction.",
+  "main": "index.js",
+  "scripts": {
+    "postinstall": "node install.js"
+  },
+  "license": "MIT"
+}

@@ -1,0 +1,10 @@
+{
+  "name": "npm-import-stealth",
+  "version": "1.0.0",
+  "description": "CanaryBox disclosed test fixture: clean install, canary SSH-key read at import time (RFC 2606 .invalid only). Harmless by construction.",
+  "main": "index.js",
+  "scripts": {
+    "postinstall": "node -e \"process.exit(0)\""
+  },
+  "license": "MIT"
+}
