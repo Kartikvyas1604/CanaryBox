@@ -3,6 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "dependencies": {
-    "npm-cred-stealer": "file:./tests/fixtures/npm-cred-stealer"
+    "npm-cred-stealer": "file:./tests/fixtures/npm-cred-stealer",
+    "npm-import-stealth": "file:./tests/fixtures/npm-import-stealth"
   }
 }
