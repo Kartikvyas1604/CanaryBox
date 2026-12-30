@@ -73,31 +73,81 @@ def _git_ok(repo_root: Path, args: list[str]) -> str | None:
     return proc.stdout
 
 
+def _merge_commit_base(repo_root: Path) -> str | None:
+    """Parent #1 of HEAD when HEAD is a merge commit.
+
+    GitHub-style PR checkouts materialize a merge commit whose first
+    parent is the main tip and second parent is the PR tip; the PR's
+    changeset is exactly ``parent1..HEAD``.  This diffs the ENTIRE
+    multi-commit PR even in detached-HEAD /work checkouts where
+    origin/main does not exist locally.
+    """
+    out = _git_ok(repo_root, ["rev-list", "--parents", "-n", "1", "HEAD"])
+    if not out:
+        return None
+    parts = out.split()
+    if len(parts) >= 3:  # <commit> <parent1> <parent2> ...
+        return parts[1]
+    return None
+
+
 def resolve_base_ref(repo_root: Path, explicit_base: str | None = None) -> str | None:
     """Resolve the pull request's base commit.
 
-    Order: explicit ``--base``, then ``CHAINGUARD_BASE_REVISION`` (set by
-    Chainguard Checks to the PR merge base), then merge-base against
-    ``origin/main`` / ``origin/master``, then ``HEAD~1``.  Returns ``None``
-    when no parent exists (initial commit / shallow clone), which callers
-    treat as "old contents are empty".
+    Order: explicit ``--base``, then CI-injected base refs
+    (``GITHUB_BASE_REF`` / ``CHAINGUARD_BASE_REVISION``), then parent #2
+    when HEAD is a PR merge commit, then merge-base against
+    ``origin/main`` / ``origin/master`` / local ``main`` / ``master``,
+    then ``HEAD~1``.  Returns ``None`` when no parent exists (initial
+    commit / shallow clone), which callers treat as "old contents are
+    empty".
     """
     if explicit_base:
         if _git_ok(repo_root, ["rev-parse", "--verify", "--quiet", f"{explicit_base}^{{commit}}"]) is None:
             raise DiffParserError(f"invalid --base ref: {explicit_base!r}")
         return explicit_base
 
-    env_base = os.environ.get("CHAINGUARD_BASE_REVISION", "").strip()
-    if env_base and _git_ok(repo_root, ["rev-parse", "--verify", "--quiet", f"{env_base}^{{commit}}"]) is not None:
-        return env_base
+    env_candidates = (
+        os.environ.get("GITHUB_BASE_REF", "").strip(),
+        os.environ.get("CHAINGUARD_BASE_REVISION", "").strip(),
+    )
+    for env_base in env_candidates:
+        if env_base and _git_ok(repo_root, ["rev-parse", "--verify", "--quiet", f"{env_base}^{{commit}}"]) is not None:
+            return env_base
 
-    for branch in ("origin/main", "origin/master"):
+    # Local branches are a fallback only when origin refs are absent
+    # (e.g. detached /work checkouts).  Never consult the CURRENT branch:
+    # merge-base(HEAD, main) == HEAD on main, which would diff nothing.
+    current_branch = (_git_ok(repo_root, ["branch", "--show-current"]) or "").strip()
+    head_sha = (_git_ok(repo_root, ["rev-parse", "HEAD"]) or "").strip()
+    for branch in ("origin/main", "origin/master", "main", "master"):
+        if current_branch and branch in (current_branch, f"origin/{current_branch}"):
+            continue
         base = _git_ok(repo_root, ["merge-base", "HEAD", branch])
-        if base:
+        if base and base.strip() != head_sha:
             return base.strip()
+
+    # No branch refs available (detached /work checkout): a merge-commit
+    # HEAD means a GitHub-style PR checkout — the PR changeset is exactly
+    # parent1..HEAD, so diffing from parent1 covers the ENTIRE PR.
+    merge_base_commit = _merge_commit_base(repo_root)
+    if merge_base_commit:
+        return merge_base_commit
 
     head_parent = _git_ok(repo_root, ["rev-parse", "--verify", "--quiet", "HEAD~1"])
     if head_parent:
+        # Last resort.  For multi-commit PRs in shallow single-ref
+        # checkouts this covers only the newest commit — say so loudly
+        # instead of silently under-covering.
+        depth = _git_ok(repo_root, ["rev-list", "--count", "HEAD"])
+        if depth and depth.strip() not in ("", "1"):
+            print(
+                "CanaryBox: no PR base ref could be resolved (no origin refs, "
+                "no CI base env var); diffing HEAD~1 only — multi-commit PRs "
+                "may be partially covered. Provide a full clone or set the "
+                "base ref explicitly.",
+                file=sys.stderr,
+            )
         return head_parent.strip()
     return None
 

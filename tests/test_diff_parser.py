@@ -455,5 +455,54 @@ class TestBaseRefAndSupport(TempRepoTestCase):
         self.assertEqual(added, {3})
 
 
+class TestBaseResolution(TempRepoTestCase):
+    """PR base resolution must cover multi-commit PRs and CI-injected refs."""
+
+    def test_detached_merge_checkout_without_refs_covers_full_pr(self) -> None:
+        """GitHub-style PR merge checkout with NO local refs (the /work
+        detached-HEAD signature) must diff the ENTIRE multi-commit PR."""
+        run_git(self.tmp, "commit", "-qm", "base", "--allow-empty")
+        base_sha = run_git(self.tmp, "rev-parse", "HEAD")
+        run_git(self.tmp, "checkout", "-qb", "pr")
+        self.commit({"requirements.txt": "requests==2.31.0\n"}, "pr commit 1: add dep")
+        self.commit({"docs.md": "docs\n"}, "pr commit 2: docs")
+        run_git(self.tmp, "checkout", "-q", "--detach", base_sha)
+        run_git(self.tmp, "merge", "-q", "--no-ff", "pr", "-m", "Merge PR")
+        branches = run_git(self.tmp, "for-each-ref", "--format=%(refname:short)", "refs/heads")
+        for branch in branches.splitlines():
+            run_git(self.tmp, "branch", "-D", branch)
+        base = resolve_base_ref(self.tmp)
+        self.assertIsNotNone(base)
+        changes = collect_package_changes(self.tmp, base)
+        self.assertIn("requests", [c.name for c in changes])
+
+    def test_github_base_ref_env_is_honored(self) -> None:
+        run_git(self.tmp, "commit", "-qm", "base", "--allow-empty")
+        base_commit = run_git(self.tmp, "rev-parse", "HEAD")
+        self.commit({"requirements.txt": "requests==2.31.0\n"}, "head")
+        previous = os.environ.get("GITHUB_BASE_REF")
+        os.environ["GITHUB_BASE_REF"] = base_commit
+        try:
+            self.assertEqual(resolve_base_ref(self.tmp), base_commit)
+        finally:
+            if previous is None:
+                os.environ.pop("GITHUB_BASE_REF", None)
+            else:
+                os.environ["GITHUB_BASE_REF"] = previous
+
+    def test_origin_merge_base_wins_over_merge_parent(self) -> None:
+        """A historical merge commit on an attached branch must NOT use
+        parent-2 (that would over-diff everything since the branch point)."""
+        run_git(self.tmp, "commit", "-qm", "c1", "--allow-empty")
+        run_git(self.tmp, "checkout", "-qb", "feature")
+        run_git(self.tmp, "commit", "-qm", "f1", "--allow-empty")
+        default_branch = run_git(self.tmp, "branch", "--show-current")
+        run_git(self.tmp, "checkout", "-q", default_branch)
+        run_git(self.tmp, "merge", "-q", "--no-ff", "feature", "-m", "Merge feature")
+        pre_merge = run_git(self.tmp, "rev-parse", "HEAD~1")
+        run_git(self.tmp, "update-ref", "refs/remotes/origin/main", pre_merge)
+        self.assertEqual(resolve_base_ref(self.tmp), pre_merge)
+
+
 if __name__ == "__main__":
     unittest.main()
