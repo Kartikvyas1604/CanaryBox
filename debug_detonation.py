@@ -1,41 +1,58 @@
-"""One-off Chainguard diagnostic: print real detonation internals."""
+"""One-off Chainguard diagnostic: discover the npm install-scripts override."""
 import json
+import os
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / ".chainguard" / "scripts"))
 
-from diff_parser import collect_package_changes, resolve_base_ref
-from detonator import detonate_npm_package, probe_strace
-from analyzer import parse_strace_file, parse_hook_file
+def run(cmd, env, cwd, timeout=60):
+    proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout)
+    return proc.returncode, (proc.stdout or "")[-800:], (proc.stderr or "")[-800:]
 
-repo = Path.cwd()
-use_strace = probe_strace()
-print(f"PROBE_STRACE={use_strace}")
-base = resolve_base_ref(repo)
-print(f"BASE={base}")
-changes = collect_package_changes(repo, base, "HEAD")
-print(f"SCANNED={[c.name for c in changes]}")
-hooks = Path(__file__).resolve().parent / ".chainguard" / "scripts" / "hooks"
-for change in changes:
-    if change.ecosystem != "npm" or not change.is_local:
-        print(f"SKIP {change.name} (ecosystem={change.ecosystem} local={change.is_local})")
-        continue
-    results = detonate_npm_package(change, repo, hooks, use_strace=use_strace)
-    for r in results:
-        print(f"=== {change.name} stage={r.stage} exit={r.exit_code} timeout={r.timed_out} strace={len(r.strace_events)} hooks={len(r.hook_events)}")
-        print(f"STDERR={r.stderr_tail[:600]!r}")
-        ops = {}
-        for e in r.hook_events:
-            ops[e["op"]] = ops.get(e["op"], 0) + 1
-        print(f"HOOK_OPS={json.dumps(ops)}")
-        calls = {}
-        for e in r.strace_events:
-            calls[e.get("call", "?")] = calls.get(e.get("call", "?"), 0) + 1
-        print(f"STRACE_CALLS={json.dumps(calls)}")
-        for e in list(r.hook_events)[:6]:
-            print(f"HOOK_SAMPLE={e['op']} -> {e['target'][:120]}")
-        aws = [e for e in r.hook_events if ".aws" in e.get("target", "")]
-        print(f"CANARY_HITS_HOOK={len(aws)}")
-        aws_s = [e for e in r.strace_events if ".aws" in e.get("path", "")]
-        print(f"CANARY_HITS_STRACE={len(aws_s)}")
+print("=== npm version / config ===")
+env = {k: v for k, v in os.environ.items()}
+code, out, err = run(["npm", "--version"], env, Path.cwd())
+print("npm --version:", out.strip(), err.strip())
+
+code, out, err = run(["npm", "config", "list"], env, Path.cwd())
+print("--- npm config list ---")
+print(out[-1500:])
+
+fixture = Path.cwd() / "tests" / "fixtures" / "npm-cred-stealer"
+sandbox = Path(tempfile.mkdtemp(prefix="cbx-diag-"))
+(sandbox / "package.json").write_text(json.dumps({"name": "diag", "private": True}))
+home = Path(tempfile.mkdtemp(prefix="cbx-diag-home-"))
+hook_log = sandbox / "hook.jsonl"
+env = {
+    "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+    "HOME": str(home),
+    "TMPDIR": "/tmp",
+    "LANG": "C.UTF-8",
+    "CANARYBOX_HOOK_LOG": str(hook_log),
+}
+
+def canary_hits():
+    try:
+        return sum(1 for line in hook_log.read_text().splitlines() if ".aws" in line)
+    except OSError:
+        return 0
+
+attempts = [
+    ("baseline-blocked", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {}),
+    ("flag-allow-scripts", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"--allow-scripts=npm-cred-stealer", f"file:{fixture}"], {}),
+    ("env-allow-scripts", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {"npm_config_allow_scripts": "npm-cred-stealer"}),
+    ("env-allow-scripts-star", ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"], {"npm_config_allow_scripts": "*"}),
+]
+for name, cmd, extra_env in attempts:
+    hook_log.write_text("")
+    attempt_env = {**env, **extra_env}
+    code, out, err = run(cmd, attempt_env, sandbox)
+    hits = canary_hits()
+    print(f"=== ATTEMPT {name}: exit={code} canary_hits={hits}")
+    if err:
+        print(f"  stderr: {err.strip()[:400]!r}")
+    if hits:
+        print(f"  *** SCRIPTS RAN — canary read captured ***")
