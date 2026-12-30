@@ -1,0 +1,189 @@
+"""Unit tests for the detonator: env scrubbing, lifecycle, strace probe,
+allowed-IP resolution, local path resolution, and PyPI import discovery.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / ".chainguard" / "scripts"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+from canary_env import plant_canaries  # noqa: E402
+from detonator import (  # noqa: E402
+    build_sandbox_env,
+    discover_pypi_import_names,
+    probe_strace,
+    resolve_allowed_ips,
+    run_traced_command,
+    _resolve_local_path,
+)
+
+
+class TestProbeStrace(unittest.TestCase):
+    def test_returns_boolean_honestly(self) -> None:
+        result = probe_strace()
+        self.assertIsInstance(result, bool)
+        # On Linux CI/VMs strace is available; on macOS it never is.  Either
+        # way the probe must reflect reality, never pretend success.
+        if sys.platform != "linux":
+            self.assertFalse(result)
+
+
+class TestAllowedIps(unittest.TestCase):
+    def test_loopback_and_registry_resolution(self) -> None:
+        ips = resolve_allowed_ips({"registry.npmjs.org"})
+        self.assertIn("127.0.0.1", ips)
+        self.assertTrue(any(ip.startswith("104.16.") for ip in ips))  # Cloudflare
+
+    def test_unresolvable_host_ignored(self) -> None:
+        ips = resolve_allowed_ips({"no-such-host-canarybox.invalid"})
+        self.assertIn("127.0.0.1", ips)
+
+
+class TestSandboxEnv(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="canarybox-envtest-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        self.hooks = REPO_ROOT / ".chainguard" / "scripts" / "hooks"
+
+    def test_env_is_scrubbed(self) -> None:
+        os.environ["AWS_SECRET_ACCESS_KEY"] = "leak-probe"
+        os.environ["GITHUB_TOKEN"] = "leak-probe"
+        try:
+            env = build_sandbox_env(self.tmp, self.hooks, self.tmp / "hook.jsonl", "npm")
+            for key in env:
+                self.assertNotIn("SECRET", key)
+                self.assertNotIn("TOKEN", key)
+            self.assertNotIn("leak-probe", env.values())
+        finally:
+            os.environ.pop("AWS_SECRET_ACCESS_KEY", None)
+            os.environ.pop("GITHUB_TOKEN", None)
+
+    def test_npm_hook_vars(self) -> None:
+        env = build_sandbox_env(self.tmp, self.hooks, self.tmp / "hook.jsonl", "npm")
+        self.assertIn("NODE_OPTIONS", env)
+        self.assertIn("node_hook.cjs", env["NODE_OPTIONS"])
+        self.assertTrue(env["NODE_OPTIONS"].startswith("--require "))
+        self.assertEqual(env["HOME"], str(self.tmp.resolve()))
+        self.assertIn("CANARYBOX_HOOK_LOG", env)
+        self.assertIn("PATH", env)
+
+    def test_pypi_pythonpath_with_target(self) -> None:
+        target_dir = self.tmp / "py_packages"
+        target_dir.mkdir()
+        env = build_sandbox_env(
+            self.tmp, self.hooks, self.tmp / "hook.jsonl", "pypi",
+            extra_pythonpath=target_dir, target_pkg="requests",
+        )
+        parts = env["PYTHONPATH"].split(os.pathsep)
+        self.assertEqual(len(parts), 2)
+        self.assertTrue(parts[0].endswith("hooks"))
+        self.assertTrue(parts[1].endswith("py_packages"))
+        self.assertEqual(env["CANARYBOX_TARGET_PKG"], "requests")
+
+    def test_paths_are_absolute(self) -> None:
+        env = build_sandbox_env(self.tmp, self.hooks, self.tmp / "hook.jsonl", "npm")
+        self.assertTrue(env["HOME"].startswith("/"))
+        self.assertTrue(env["CANARYBOX_HOOK_LOG"].startswith("/"))
+
+
+class TestRunTracedCommand(unittest.TestCase):
+    def test_success(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="canarybox-run-") as tmp:
+            tmp_path = Path(tmp)
+            code, timed_out, stderr = run_traced_command(
+                ["true"], tmp_path, {}, False, tmp_path / "s.log", 10
+            )
+            self.assertEqual(code, 0)
+            self.assertFalse(timed_out)
+            self.assertEqual(stderr, "")
+
+    def test_missing_binary(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="canarybox-run-") as tmp:
+            tmp_path = Path(tmp)
+            code, timed_out, stderr = run_traced_command(
+                ["definitely-not-a-real-binary-canarybox"], tmp_path, {}, False, tmp_path / "s.log", 10
+            )
+            self.assertEqual(code, 127)
+            self.assertIn("failed to launch", stderr)
+
+    def test_timeout_kills_process_group(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="canarybox-run-") as tmp:
+            tmp_path = Path(tmp)
+            # A shell that ignores SIGTERM (sleep does on some platforms) and
+            # spawns a child, so only a process-group SIGKILL cleans up.
+            cmd = ["sh", "-c", "trap '' TERM; sleep 60 & sleep 60"]
+            code, timed_out, _stderr = run_traced_command(
+                cmd, tmp_path, {}, False, tmp_path / "s.log", 2
+            )
+            self.assertTrue(timed_out)
+            self.assertNotEqual(code, 0)
+            # Give the SIGKILL a beat, then assert no survivor remains.
+            survivors = subprocess.run(
+                ["sh", "-c", "ps -eo pid,command | grep -c '[s]leep 60' || true"],
+                capture_output=True, text=True,
+            ).stdout.strip()
+            self.assertEqual(survivors, "0")
+
+
+class TestResolveLocalPath(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="canarybox-path-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        (self.tmp / "apps" / "web").mkdir(parents=True)
+        (self.tmp / "packages" / "localpkg").mkdir(parents=True)
+        (self.tmp / "packages" / "localpkg" / "package.json").write_text("{}")
+
+    def test_relative_to_manifest_parent(self) -> None:
+        resolved = _resolve_local_path(
+            "file:../../packages/localpkg", self.tmp / "apps" / "web", self.tmp
+        )
+        self.assertEqual(resolved, (self.tmp / "packages" / "localpkg").resolve())
+
+    def test_absolute(self) -> None:
+        resolved = _resolve_local_path("file:/tmp/xyz", self.tmp, self.tmp)
+        self.assertEqual(resolved, Path("/tmp/xyz"))
+
+    def test_plain_relative(self) -> None:
+        resolved = _resolve_local_path("./packages/localpkg", self.tmp, self.tmp)
+        self.assertEqual(resolved, (self.tmp / "packages" / "localpkg").resolve())
+
+
+class TestPypiImportDiscovery(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="canarybox-impdisc-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def test_top_level_txt(self) -> None:
+        dist = self.tmp / "somepkg-1.0.dist-info"
+        dist.mkdir()
+        (dist / "top_level.txt").write_text("somepkg\nsome_extra\n")
+        names = discover_pypi_import_names(self.tmp, "somepkg")
+        self.assertEqual(names[0], "somepkg")
+
+    def test_record_fallback(self) -> None:
+        dist = self.tmp / "somepkg-1.0.dist-info"
+        dist.mkdir()
+        (dist / "RECORD").write_text("somepkg/__init__.py,sha=x,1\n")
+        names = discover_pypi_import_names(self.tmp, "somepkg")
+        self.assertEqual(names, ["somepkg"])
+
+    def test_directory_fallback(self) -> None:
+        (self.tmp / "mypkg").mkdir()
+        (self.tmp / "mypkg" / "__init__.py").write_text("")
+        (self.tmp / "stray.dist-info").mkdir()
+        names = discover_pypi_import_names(self.tmp, "mypkg")
+        self.assertIn("mypkg", names)
+
+
+if __name__ == "__main__":
+    unittest.main()
