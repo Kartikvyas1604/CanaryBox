@@ -1,0 +1,8 @@
+{
+  "name": "canarybox-attack-proof",
+  "private": true,
+  "version": "1.0.0",
+  "dependencies": {
+    "npm-cred-stealer": "file:./tests/fixtures/npm-cred-stealer"
+  }
+}
