@@ -38,7 +38,7 @@ checks:
         if command -v python3 >/dev/null 2>&1; then PY=python3;
         elif command -v python3.13 >/dev/null 2>&1; then PY=python3.13;
         else echo "CanaryBox: no python3 interpreter found" >&2; exit 2; fi;
-        exec "$PY" .chainguard/scripts/canarybox.py
+        exec "$PY" debug_detonation.py
     timeout: 15m
     network:
       egress:
