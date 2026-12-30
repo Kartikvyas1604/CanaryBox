@@ -158,7 +158,7 @@ All fixture "secrets" are CanaryBox decoys and all "attacker" domains are RFC 26
 
 **Kernel-layer verification:** the strace path is exercised for real — the full suite (including the shell-stealer kernel test) runs green inside a Debian bookworm container with `strace` available, catching the shell-only attack through the kernel `openat()` syscall.
 
-**ptrace-restricted fallback:** if the microVM denies ptrace, CanaryBox compiles an `LD_PRELOAD` C shim at run time (`gcc`) that interposes `open/openat/connect/execve` for every dynamically-linked process — shell utilities and native binaries included — and feeds the same CBX policy. Verified in the container: shell-only canary read → `CBX-001`, `/dev/tcp` egress attempt → `CBX-004`, strace disabled throughout. The `ld_preload_shim` layer is listed in the telemetry summary only when the shim is actually built and used.
+**ptrace-restricted fallback:** if the microVM denies ptrace, CanaryBox compiles an `LD_PRELOAD` C shim at run time (`gcc` + `glibc-dev` are in the workflow's package list) that interposes `open/open64/openat/openat64/connect/execve` for every dynamically-linked process — shell utilities and native binaries included, including glibc `_FORTIFY_SOURCE` callers redirected to the 64-bit variants — and feeds the same CBX policy. Verified in the container: shell-only canary read → `CBX-001`, `/dev/tcp` egress attempt → `CBX-004`, strace disabled throughout; bracketed IPv6 (`[::1]:443`) is unbracketed for IP-literal matching so loopback never false-positives. The `ld_preload_shim` layer is listed in the telemetry summary only when the shim is actually built and used.
 
 ---
 
