@@ -1,0 +1,15 @@
+# Internal agent working notes (not part of the shipped product)
+/agent
+
+# Python test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Local scratch directories used while developing CanaryBox
+/canarybox-scratch/
+/tmp-e2e/
+
+# macOS noise
+.DS_Store
