@@ -192,6 +192,44 @@ class TestPackageCapping(unittest.TestCase):
         self.assertEqual(len(selected), 1)
         self.assertEqual(skipped, [])
 
+    def test_direct_deps_never_dropped_by_lockfile_noise(self) -> None:
+        """The npm-install-express scenario: 30 lockfile entries + 1 direct
+        manifest dep.  The direct dep MUST be inside the cap."""
+        changes: list[PackageChange] = [
+            PackageChange(
+                "npm", f"transitive-{i}", "1.0.0", f"transitive-{i}@1.0.0",
+                "package-lock.json", i + 2, True, False,
+            )
+            for i in range(30)
+        ]
+        direct = PackageChange(
+            "npm", "evil-pkg", "1.0.0", "evil-pkg@1.0.0",
+            "package.json", 5, False, False,
+        )
+        changes.append(direct)
+        selected, skipped = canarybox._cap_packages(changes, 25)
+        self.assertIn(direct, selected)
+        self.assertEqual(len(selected), 25)
+        self.assertEqual(len(skipped), 6)
+        # The direct dep is also the FIRST entry selected.
+        self.assertEqual(selected[0], direct)
+
+    def test_python_direct_deps_always_beat_uv_lock_transitives(self) -> None:
+        changes: list[PackageChange] = [
+            PackageChange(
+                "pypi", f"pkg-{i}", "==1.0.0", f"pkg-{i}==1.0.0",
+                "uv.lock", i + 2, True, False,
+            )
+            for i in range(25)
+        ]
+        direct = PackageChange(
+            "pypi", "pyevil", "==1.0.0", "pyevil==1.0.0",
+            "requirements.txt", 3, False, False,
+        )
+        changes.append(direct)
+        selected, _ = canarybox._cap_packages(changes, 25)
+        self.assertIn(direct, selected)
+
 
 class TestDedupeFindings(unittest.TestCase):
     def _finding(self, stage: str = "install") -> object:

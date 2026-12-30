@@ -122,10 +122,21 @@ def _dedupe_findings(findings: list[Finding]) -> list[Finding]:
 
 
 def _cap_packages(changes: list[PackageChange], max_packages: int) -> tuple[list[PackageChange], list[PackageChange]]:
-    """Deterministically cap the detonation workload."""
+    """Deterministically cap the detonation workload, direct deps first.
+
+    A lockfile-only PR can add hundreds of transitive entries; without
+    prioritization they would consume the entire budget and silently
+    drop the direct manifest dependency (the actual attack surface).
+    Direct (manifest) changes are always selected first, then
+    transitive ones in canonical file:line order.
+    """
     if len(changes) <= max_packages:
         return changes, []
-    return changes[:max_packages], changes[max_packages:]
+    prioritized = sorted(
+        changes,
+        key=lambda c: (c.is_transitive, c.file_path, c.line_number, c.name),
+    )
+    return prioritized[:max_packages], prioritized[max_packages:]
 
 
 def run_pipeline(
