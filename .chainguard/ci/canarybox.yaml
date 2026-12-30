@@ -1,0 +1,32 @@
+# CanaryBox — Zero-Trust Supply-Chain Detonation Gate for Chainguard Checks.
+#
+# Directory layout: this file never collides with a repository's own
+# .chainguard/ci.yaml or with any sibling check file in .chainguard/ci/.
+#
+# Wolfi package names verified live against packages.wolfi.dev (aarch64
+# APKINDEX): git, nodejs-22, npm, python-3.13, py3-pip, py3-setuptools, strace.
+version: 1
+environment:
+  packages:
+    - git
+    - python-3.13
+    - py3-pip
+    - py3-setuptools
+    - nodejs-22
+    - npm
+    - strace
+checks:
+  detonate:
+    description: >-
+      Diffs every pull request for newly added or updated npm/PyPI dependencies,
+      audits them against the live official registries for AI slopsquatting and
+      typosquatting, and detonates each one at install-time and import-time
+      inside an isolated sandbox with zero-false-positive canary credentials,
+      kernel syscall tracing, and an egress allowlist.
+    cmd: python3 .chainguard/scripts/canarybox.py
+    timeout: 15m
+    network:
+      egress:
+        - registry.npmjs.org
+        - pypi.org
+        - files.pythonhosted.org
