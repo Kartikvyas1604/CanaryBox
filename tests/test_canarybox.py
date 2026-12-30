@@ -284,6 +284,39 @@ class TestPipelineOffline(unittest.TestCase):
             self.assertIn("import", out)
 
 
+class TestDetonationUnavailableAdvisory(unittest.TestCase):
+    """A supply-chain gate must never pass silently because its own
+    tooling was unavailable — the run says so with a CBX-ERR advisory."""
+
+    def test_missing_npm_yields_advisory_not_silent_pass(self) -> None:
+        if not FIXTURE_NPM_CRED.is_dir():
+            self.skipTest("fixture not present yet")
+        with temp_repo() as (repo, commit):
+            commit(
+                {
+                    "package.json": json.dumps(
+                        {
+                            "name": "app-under-test",
+                            "private": True,
+                            "dependencies": {"npm-cred-stealer": f"file:{FIXTURE_NPM_CRED}"},
+                        },
+                        indent=2,
+                    )
+                },
+                "add fixture",
+            )
+            # Sandbox PATH to a directory without npm/node.
+            previous_env = os.environ.get("PATH", "")
+            os.environ["PATH"] = "/usr/bin:/bin"
+            try:
+                code, out = run_pipeline_in(repo)
+            finally:
+                os.environ["PATH"] = previous_env
+            self.assertIn("CBX-ERR", out)
+            self.assertIn("DETONATION_UNAVAILABLE", out)
+            self.assertEqual(code, 0)  # advisory, not a policy violation
+
+
 class TestInternalErrorBoundary(unittest.TestCase):
     def test_bad_explicit_base_errors_cleanly(self) -> None:
         with temp_repo() as (repo, _commit):

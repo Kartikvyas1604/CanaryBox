@@ -190,6 +190,27 @@ def run_pipeline(
             findings.extend(
                 evaluate_detonation(result, canary_paths, allowed_pkgs, allowed_hosts, allowed_ips)
             )
+            if result.exit_code == 127 and result.stderr_tail.startswith("failed to launch"):
+                # Never pass silently because the detonation tooling was
+                # unavailable — say so, honestly and non-blockingly.
+                findings.append(
+                    Finding(
+                        rule_id="CBX-ERR",
+                        severity="WARNING",
+                        blocking=False,
+                        package=change,
+                        stage=result.stage,
+                        summary=(
+                            f"DETONATION_UNAVAILABLE: '{change.name}' could not be "
+                            f"detonated ({result.stderr_tail.splitlines()[0]})."
+                        ),
+                        evidence=result.stderr_tail.strip(),
+                        remediation=(
+                            "Install the missing runtime (node/npm or python3/pip) in the "
+                            "check environment so detonation can execute, then re-run."
+                        ),
+                    )
+                )
 
     unique = _dedupe_findings(findings)
     duration = time.monotonic() - started
