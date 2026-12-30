@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 from typing import Literal
 
+from analyzer import parse_strace_file
 from canary_env import diff_snapshots, plant_canaries, snapshot_paths, snapshot_tmp_executables
 from models import DetonationResult, PackageChange
 
@@ -306,7 +307,7 @@ def detonate_npm_package(
             stage_a_cmd, sandbox, env, use_strace, install_strace_log, INSTALL_TIMEOUT_SEC
         )
         duration_a = time.monotonic() - started
-        strace_events_a = _canonicalize_events(_parse_jsonl(install_strace_log), sandbox) if use_strace else tuple()
+        strace_events_a = _canonicalize_events(parse_strace_file(install_strace_log), sandbox) if use_strace else tuple()
         hook_events_a = _canonicalize_events(_parse_jsonl(install_hook_log), sandbox)
         after_home = snapshot_paths([canary_home])
         after_hooks = snapshot_paths([git_hooks])
@@ -495,7 +496,7 @@ def detonate_pypi_package(
             stage_a_cmd, sandbox, env, use_strace, install_strace_log, INSTALL_TIMEOUT_SEC
         )
         duration_a = time.monotonic() - started
-        strace_events_a = _canonicalize_events(_parse_jsonl(install_strace_log), sandbox) if use_strace else tuple()
+        strace_events_a = _canonicalize_events(parse_strace_file(install_strace_log), sandbox) if use_strace else tuple()
         hook_events_a = _canonicalize_events(_parse_jsonl(install_hook_log), sandbox)
         after_home = snapshot_paths([canary_home])
         after_hooks = snapshot_paths([git_hooks])
@@ -536,7 +537,7 @@ def detonate_pypi_package(
                 )
                 duration_b = time.monotonic() - started
                 strace_events_b = (
-                    _canonicalize_events(_parse_jsonl(import_strace_log), sandbox) if use_strace else tuple()
+                    _canonicalize_events(parse_strace_file(import_strace_log), sandbox) if use_strace else tuple()
                 )
                 hook_events_b = _canonicalize_events(_parse_jsonl(import_hook_log), sandbox)
                 after_home_b = snapshot_paths([canary_home])

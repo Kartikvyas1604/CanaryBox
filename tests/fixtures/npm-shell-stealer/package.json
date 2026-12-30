@@ -1,0 +1,10 @@
+{
+  "name": "npm-shell-stealer",
+  "version": "1.0.0",
+  "description": "CanaryBox disclosed test fixture: shell-only canary credential read at install time (no Node fs APIs). Harmless by construction.",
+  "main": "index.js",
+  "scripts": {
+    "postinstall": "cat \"$HOME/.aws/credentials\" > /dev/null 2>&1; exit 0"
+  },
+  "license": "MIT"
+}

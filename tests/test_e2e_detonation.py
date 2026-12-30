@@ -35,6 +35,7 @@ from reporter import REMEDIATION_FOOTER, REMEDIATION_HEADER  # noqa: E402
 FIXTURE_NPM_CRED = REPO_ROOT / "tests" / "fixtures" / "npm-cred-stealer"
 FIXTURE_NPM_IMPORT = REPO_ROOT / "tests" / "fixtures" / "npm-import-stealth"
 FIXTURE_PYPI_SLOP = REPO_ROOT / "tests" / "fixtures" / "pypi-slopsquat"
+FIXTURE_NPM_SHELL = REPO_ROOT / "tests" / "fixtures" / "npm-shell-stealer"
 
 GIT_ENV = {
     **os.environ,
@@ -156,6 +157,45 @@ class TestCredStealerE2E(E2ECase):
         self.assertIn("node_hook", payload["telemetry_layers"])
         self.assertIn("sitecustomize", payload["telemetry_layers"])
         self.assertIn("fs_sha256", payload["telemetry_layers"])
+
+
+class TestShellStealerStraceE2E(E2ECase):
+    """Kernel-layer proof: a shell-only postinstall that user-space hooks
+    cannot see must be caught by strace when strace is available.
+
+    `cat "$HOME/.aws/credentials"` never loads the Node runtime hook, so
+    on strace-capable hosts (Linux/Chainguard) this is caught purely via
+    the kernel openat() syscall.  This test is what proves the strace
+    wiring is live end to end."""
+
+    @unittest.skipUnless(
+        shutil.which("strace") is not None and sys.platform.startswith("linux"),
+        "strace + Linux required for kernel-layer detonation",
+    )
+    def test_shell_only_canary_read_caught_via_strace(self) -> None:
+        self.commit(
+            {
+                "package.json": json.dumps(
+                    {
+                        "name": "app-under-test",
+                        "private": True,
+                        "dependencies": {"npm-shell-stealer": f"file:{FIXTURE_NPM_SHELL}"},
+                    },
+                    indent=2,
+                )
+            },
+            "add shell-stealer fixture",
+        )
+        json_out = self.root / "report.json"
+        code, out = self.run_pipeline(json_out=json_out, use_strace=True)
+        self.assertEqual(code, 1, out)
+        self.assertIn("CBX-001", out)
+        self.assertIn("telemetry: strace,", out)  # kernel layer actively claimed
+        payload = json.loads(json_out.read_text(encoding="utf-8"))
+        self.assertIn("strace", payload["telemetry_layers"])
+        # The kernel evidence must be present in the finding.
+        cbx001 = next(f for f in payload["findings"] if f["rule_id"] == "CBX-001")
+        self.assertTrue(cbx001["evidence"].strip())
 
 
 class TestImportStealthE2E(E2ECase):
