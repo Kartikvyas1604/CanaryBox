@@ -135,7 +135,7 @@ def load_allowlist(path: Path | None) -> tuple[frozenset[str], frozenset[str]]:
             if name:
                 allowed_pkgs.add(name)
         elif line.startswith("host:"):
-            host = line[5:].strip().lower()
+            host = line[5:].strip().lower().rstrip(".")
             if host:
                 allowed_hosts.add(host)
     return frozenset(allowed_pkgs), frozenset(allowed_hosts)
@@ -153,12 +153,12 @@ _UNLINK_RE = re.compile(r"^(?P<pid>\d+)\s+(?P<call>unlink|unlinkat)\((?P<rest>.*
 _RENAME_RE = re.compile(r"^(?P<pid>\d+)\s+(?P<call>rename|renameat|renameat2)\((?P<rest>.*)\)\s+=\s+(?P<result>-?\d+)")
 _CHMOD_RE = re.compile(r"^(?P<pid>\d+)\s+(?P<call>chmod|fchmod|fchmodat)\((?P<rest>.*)\)\s+=\s+(?P<result>-?\d+)")
 _INET_ADDR_RE = re.compile(r'inet_addr\("(?P<ip>[^"]+)"\)')
-_INET_PTON_RE = re.compile(r'inet_pton\([^,]+,\s*"(?P<ip>[^"]+)"\)')
+_INET_PTON_RE = re.compile(r'inet_pton\([^,]+,\s*"(?P<ip>[^"]+)"')
 _HTONS_RE = re.compile(r"htons\((?P<port>\d+)\)")
 _UNIX_PATH_RE = re.compile(r'sun_path="(?P<path>[^"]*)"')
 _QUOTED_PATH_RE = re.compile(r'"(?P<path>/[^"]*)"')
 _FLAG_RE = re.compile(r"O_[A-Z0-9_]+")
-_MODE_RE = re.compile(r",\s*(?P<mode>0[0-7]+)\s*\)")
+_MODE_RE = re.compile(r",\s*(?P<mode>0[0-7]+)\s*\)?$")
 
 
 def parse_strace_file(log_path: Path) -> tuple[dict[str, str], ...]:
