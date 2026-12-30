@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -127,11 +128,16 @@ class TestRunTracedCommand(unittest.TestCase):
             )
             self.assertTrue(timed_out)
             self.assertNotEqual(code, 0)
-            # Give the SIGKILL a beat, then assert no survivor remains.
-            survivors = subprocess.run(
-                ["sh", "-c", "ps -eo pid,command | grep -c '[s]leep 60' || true"],
-                capture_output=True, text=True,
-            ).stdout.strip()
+            # Poll briefly so the SIGKILL delivery is observed deterministically.
+            survivor_query = ["sh", "-c", "ps -eo pid,command | grep -c '[s]leep 60' || true"]
+            survivors = "1"
+            for _attempt in range(20):
+                survivors = subprocess.run(
+                    survivor_query, capture_output=True, text=True
+                ).stdout.strip()
+                if survivors == "0":
+                    break
+                time.sleep(0.1)
             self.assertEqual(survivors, "0")
 
 
