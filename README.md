@@ -102,7 +102,7 @@ Allowlist entries in `.chainguard/canarybox-allowlist.txt` (`pkg:<name>` / `host
 
 **Pipeline stages**
 
-1. **Diff** (`diff_parser.py`) — resolves the PR base (`--base` → `CHAINGUARD_BASE_REVISION` → merge-base `origin/main`/`origin/master` → `HEAD~1`), reads old/new blobs from git, and parses `package.json`, `package-lock.json` (v1 + v2/v3), `pnpm-lock.yaml`, `yarn.lock` (v1 + Berry), `requirements*.txt`, `pyproject.toml` (stdlib `tomllib`), and `uv.lock` — including nested monorepo paths. Only **added or version-bumped** packages are extracted; removals never alert. Every finding carries the exact 1-indexed `file:line` from the PR's new file, preferring lines added in `git diff -U0` hunks.
+1. **Diff** (`diff_parser.py`) — resolves the PR base (`--base` → `GITHUB_BASE_REF`/`CHAINGUARD_BASE_REVISION` → merge-base `origin/main`/`origin/master`/local `main`/`master` with the current branch excluded → parent-1 of a GitHub-style PR merge commit → `HEAD~1` with an explicit stderr warning), reads old/new blobs from git, and parses `package.json`, `package-lock.json` (v1 + v2/v3), `pnpm-lock.yaml`, `yarn.lock` (v1 + Berry), `requirements*.txt`, `pyproject.toml` (stdlib `tomllib`), and `uv.lock` — including nested monorepo paths. Only **added or version-bumped** packages are extracted; removals never alert. Every finding carries the exact 1-indexed `file:line` from the PR's new file, preferring lines added in `git diff -U0` hunks. Direct `git+`/URL specs are detonated as the exact source the PR specifies (never silently swapped for a same-named registry package) and flagged with a `CBX-URL` advisory.
 2. **Fast path** — zero supported dependency changes → `CanaryBox: No newly added or updated npm/PyPI dependencies detected. Passing cleanly.` and exit 0 in < 2 s. Go/Rust/Java/docs repos always hit this.
 3. **Registry forensics** (`registry_audit.py`) — live HTTPS to `registry.npmjs.org` / `pypi.org` (stdlib `urllib`, 8 s timeout, `User-Agent: CanaryBox/2.0`): 404 → hallucinated (`CBX-005`); bounded Damerau-Levenshtein distance ≤ 2 against the bundled real top-5,000 lists → typosquat, escalated by package age; `< 14` days → brand-new advisory. 429/5xx/timeouts degrade to a non-blocking notice and detonation proceeds.
 4. **Detonation** (`detonator.py` + `canary_env.py` + hooks) — per package: fresh `mkdtemp` sandbox + redirected `HOME` planted with four canary decoys (AWS credentials, SSH key, kubeconfig, `.env.local`); scrubbed environment (only `PATH`/`HOME`/`TMPDIR`/`LANG` + hook vars — host credentials never leak in); **Stage A** `npm install` / `pip install --target` (45 s cap, install scripts enabled); **Stage B** real `import` of the installed package (10 s cap; PyPI import names resolved from `dist-info/top_level.txt`/`RECORD`); user-space hooks record `fs.*`, `child_process.*`, `net/http/https/dns` (Node) and `builtins.open`, `os.open`, `subprocess.Popen`, `socket.connect` (Python); `strace -f -e trace=openat,open,connect,execve,unlink,rename,chmod` records the kernel layer when available; SHA-256 snapshots of `$HOME`, `.git/hooks/`, and top-level `/tmp` executables are diffed **before** the sandbox is deleted; every child runs in its own session and the whole process group is SIGKILLed on timeout.
@@ -129,30 +129,34 @@ python3 .chainguard/scripts/canarybox.py [--base REF] [--head REF] [--strict]
 
 ---
 
-## Tests — 186 automated tests, zero mocks
+## Tests — 204 automated tests, zero mocks
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-- `tests/test_diff_parser.py` — all 7 manifest/lockfile formats over **real git repos**, monorepos, line numbers (32 tests)
+- `tests/test_diff_parser.py` — all 7 manifest/lockfile formats over **real git repos**, monorepos, line numbers, multi-commit PR base resolution (35 tests)
 - `tests/test_registry_audit.py` — Damerau-Levenshtein, 404s, age thresholds, live registry audits (21)
-- `tests/test_analyzer.py` — real-shaped strace lines, JSONL hooks, CBX-001..006 outcomes, determinism (52)
-- `tests/test_detonator.py` — env scrubbing, process-group lifecycle, strace probe honesty, local-path resolution, PyPI import discovery (16)
+- `tests/test_analyzer.py` — real-shaped strace lines, JSONL hooks, CBX-001..006 outcomes, URL-spec detonation safety, determinism (58)
+- `tests/test_detonator.py` — env scrubbing, process-group lifecycle, strace probe honesty, local-path resolution, PyPI import discovery, the exact Stage B import script (18)
 - `tests/test_canary_env.py` — honeypot planting, snapshot diffing, benign-prefix FP filters (14)
 - `tests/test_reporter.py` — annotation protocol, ≤ 3,500-byte budget, schema 2.0 (20)
-- `tests/test_canarybox.py` — CLI flags, fast path, capping, telemetry honesty, tooling-availability advisory (19)
-- `tests/test_e2e_detonation.py` — **real end-to-end detonation** of the disclosed fixtures and real popular packages (12)
+- `tests/test_canarybox.py` — CLI flags, fast path, capping, telemetry honesty, direct-deps-first capping, tooling-availability advisory (21)
+- `tests/test_node_hook.py` — real node processes asserting the emitted hook telemetry (4)
+- `tests/test_e2e_detonation.py` — **real end-to-end detonation** of the disclosed fixtures and real popular packages, incl. the Linux-strace kernel-layer test (13)
 
 ### Disclosed attack fixtures (`tests/fixtures/`, harmless by construction)
 
 | Fixture | Reproduces | Verdict |
 |---------|------------|---------|
 | `npm-cred-stealer/` | postinstall reads `~/.aws/credentials` + POST to `https://exfil.example.invalid/collect` | `CBX-001` + `CBX-004` @ install |
+| `npm-shell-stealer/` | **shell-only** postinstall (`cat "$HOME/.aws/credentials"`) that never loads the Node hook | `CBX-001` @ install **via kernel strace** (Linux) |
 | `npm-import-stealth/` | clean install; reads `~/.ssh/id_rsa` only when imported | `CBX-001` @ **import** |
 | `pypi-slopsquat/` | adds never-registered `reqeusts==2.31.0` (edit-distance 1 of `requests`) | `CBX-005` @ `requirements.txt:1` |
 
 All fixture "secrets" are CanaryBox decoys and all "attacker" domains are RFC 2606 `.invalid` — they can never resolve, route, or hold anything real. The fixtures are committed **only** inside this repo's test suite; they are not published to any registry.
+
+**Kernel-layer verification:** the strace path is exercised for real — the full suite (including the shell-stealer kernel test) runs green inside a Debian bookworm container with `strace` available, catching the shell-only attack through the kernel `openat()` syscall.
 
 ---
 

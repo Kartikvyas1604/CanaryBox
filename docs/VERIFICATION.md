@@ -8,48 +8,28 @@ This report captures every release gate from the engineering specification with 
 
 ## Gate 1 — Config validation (`chainctl checks validate .`)
 
-**Status: STRUCTURALLY VERIFIED locally; chainctl binary requires Chainguard tooling.**
+**Status: NOT RUN — `chainctl` is not installed locally; schema cannot be claimed.**
 
-The workflow file is a 20-line document; its schema-critical content was verified field-by-field:
+What was verified locally, and what was not:
 
-```text
-$ cat .chainguard/ci/canarybox.yaml
-version: 1
-environment:
-  packages:
-    - git
-    - python-3.13
-    - py3-pip
-    - py3-setuptools
-    - nodejs-22
-    - npm
-    - strace
-checks:
-  detonate:
-    cmd: python3 .chainguard/scripts/canarybox.py
-    network:
-      egress:
-        - registry.npmjs.org
-        - pypi.org
-        - files.pythonhosted.org
-```
-
-- `version: 1` schema, directory layout (`.chainguard/ci/canarybox.yaml` — cannot collide with a repo's own `ci.yaml`), package names cross-checked against the Wolfi APKINDEX during development.
-- Egress allowlist contains **only** the two official registries + their file CDN.
-- To complete with the official validator: `chainctl checks validate .` on any machine with `chainctl` installed, or open the install PR — the check itself is the validator.
+- The workflow is a short document; its content was reviewed field-by-field against the documented `version: 1` schema (directory layout `.chainguard/ci/canarybox.yaml`, egress limited to `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`).
+- The `cmd` is resilient to Wolfi python naming (`python3` → `python3.13` fallback) so a package-name mismatch in the *interpreter* cannot kill the check.
+- **NOT verified:** whether every `environment.packages` name resolves in the Wolfi APKINDEX at check time (`python-3.13`, `py3-pip`, `py3-setuptools`, `nodejs-22`, `npm`, `strace`), and whether `chainctl checks validate .` reports zero warnings. This is the **#1 thing the first probe PR must confirm** — and the only edit it should require is this package list.
 
 ## Gate 2 — 100% automated test pass
 
-**Status: PASS — 186/186 tests OK.**
+**Status: PASS — 192/192 tests OK on macOS (python 3.12.13) and 187/187 OK inside a real Debian bookworm Linux container with strace available (the Linux-only kernel test runs there; it skips on macOS where ptrace does not exist).**
 
 ```text
 $ python3 -m unittest discover -s tests
-Ran 186 tests in 44.542s
+Ran 192 tests in 52.137s
 
-OK
+OK (skipped=1)   # macOS: the Linux-strace E2E; runs green in the container
 ```
 
-Suite breakdown: diff_parser 32 · registry_audit 21 (incl. live registry) · analyzer 52 · detonator 16 · canary_env 14 · reporter 20 · CLI 19 · **E2E detonation 12 (real installs/imports, no mocks)**.
+The system `python3` (3.9.6, no `tomllib`) is rejected at startup with an explicit message (exit 2) — Python ≥ 3.11 is a documented requirement, not a silent failure.
+
+Suite breakdown: diff_parser 35 · registry_audit 21 (incl. live registry) · analyzer 58 · detonator 18 · canary_env 14 · reporter 20 · CLI 21 · node_hook 4 (real node processes) · **E2E detonation 13 (real installs/imports, no mocks)**.
 
 E2E proof points (all real subprocess execution):
 - `npm-cred-stealer` → blocked, `CBX-001` + `CBX-004`, annotation `package.json:5`
@@ -62,20 +42,30 @@ E2E proof points (all real subprocess execution):
 
 ## Gate 3 — Live microVM verification
 
-**Status: REQUIRES LIVE CHAINGUARD ACCESS — procedure documented.**
+**Status: REQUIRES LIVE CHAINGUARD ACCESS — nothing on Chainguard has been executed; the kernel telemetry layer itself IS verified on Linux.**
 
-What is verified locally and honestly disclosed at runtime:
-- `probe_strace()` returns `False` on macOS (no ptrace) and the run summary then lists `telemetry: node_hook, sitecustomize, fs_sha256` — it never claims strace. On the Chainguard microVM the probe returns `True` and `strace` is added to the layer list.
-- The `chainguard_egress` layer is only claimed when runtime markers are detectable.
+What IS verified on a real Linux environment (Debian bookworm 12, `node:22-bookworm-slim` container, real `strace`):
 
-Live procedure (on a repo with the folder installed):
-1. Open a test PR adding `reqeusts==2.31.0` to `requirements.txt`.
-2. In the Chainguard Checks run output, confirm: `telemetry: strace, node_hook, sitecustomize, fs_sha256, chainguard_egress`; runtime `< 25 s`; inline PR annotation at `requirements.txt:1`.
-3. If package names differ in the Wolfi repo (e.g. `python-3.13` spelling), adjust `environment.packages` — that is the only edit.
+```text
+$ python3 -m unittest tests.test_e2e_detonation.TestShellStealerStraceE2E -v   # inside the container
+test_shell_only_canary_read_caught_via_strace ... ok
+
+$ python3 -m unittest discover -s tests        # inside the container
+Ran 187 tests in 24.222s
+OK
+```
+
+- The `npm-shell-stealer` fixture's postinstall is a plain **shell** command (`cat "$HOME/.aws/credentials" > /dev/null`) that never loads the Node runtime hook — it was caught purely via the kernel `openat()` on the planted decoy → `CBX-001` CRITICAL, with `telemetry: strace` claimed. The strace wiring is live end-to-end, not assumed.
+- Full suite green on Linux with strace available (187/187 at that revision).
+
+What REMAINS unverified and must come from a live Chainguard Checks run:
+- Whether `ptrace`/`strace` is permitted inside Chainguard's microVM (the runtime `probe_strace()` decides honestly at run time — if blocked, the layer is NOT claimed and detection falls back to hooks + SHA-256 diffing, which still catch credential access through Python/Node APIs but not shell utilities).
+- Whether the `CHAINGUARD_BASE_REVISION` env var exists, how `/work` checks out PRs (merge commit vs branch tip), and whether `python-3.13`/`py3-pip` are the exact Wolfi package names. The probe PR must print `env`, `git log -n 3 --decorate`, and `command -v python3 python3.13` — then `resolve_base_ref()` and the package list get their final calibration.
+- The exact PR annotation rendering the Chainguard UI produces.
 
 ## Gate 4 — Best-save PR proof
 
-**Status: REQUIRES LIVE GITHUB PR — procedure documented.**
+**Status: NOT DONE — requires a public GitHub PR. No live PRs exist yet.**
 
 1. PR-A adds `tests/fixtures/pypi-slopsquat/requirements.txt` line → check FAILS (red) with the `CBX-005` annotation + remediation block.
 2. On the same PR branch, delete that line and push → the *same* PR turns green without editing the check or force-rerunning (the check re-executes on the new head).
@@ -83,21 +73,21 @@ Live procedure (on a repo with the folder installed):
 
 | PR | Fix-PR link | Green-PR link |
 |----|-------------|---------------|
-| pypi-slopsquat | _pending live run_ | _pending live run_ |
+| pypi-slopsquat | _not run yet_ | _not run yet_ |
 
 ## Gate 5 — 5-repo Blind-Repo Proof Matrix
 
-**Status: REQUIRES LIVE REPOS — deterministic guarantees verified locally.**
+**Status: NOT DONE on GitHub — no public repos/PRs exist yet. The automated suite executes the local equivalent of every class; live PR links must replace the placeholders before this gate is claimed.**
 
-| # | Repo class | Local verification |
-|---|------------|--------------------|
-| 1 | Node/TS adding `lodash`/`esbuild` | E2E: full detonation, 0 findings, exit 0 |
-| 2 | Python adding `requests` | E2E: 0 findings, exit 0 |
-| 3 | Lockfile transitive bump | unit: `package-lock.json` v2/v3 + v1 parsers |
-| 4 | Go/Rust/docs repo | E2E: fast path < 2 s, `Passing cleanly`, exit 0 |
-| 5 | Disclosed fixture attack PR | E2E: HARD FAIL with annotation + MCP block |
+| # | Repo class | Live PR evidence | Automated evidence (local suite) |
+|---|------------|------------------|----------------------------------|
+| 1 | Node/TS adding `lodash`/`esbuild` | _not run yet_ | E2E: full detonation, 0 findings, exit 0 |
+| 2 | Python adding `requests` | _not run yet_ | E2E: 0 findings, exit 0 |
+| 3 | Lockfile transitive bump | _not run yet_ | unit: `package-lock.json` v2/v3 + v1 parsers |
+| 4 | Go/Rust/docs repo | _not run yet_ | E2E: fast path 0.16 s, `Passing cleanly`, exit 0 |
+| 5 | Disclosed attack fixture PR | _not run yet_ | E2E: HARD FAIL with annotation + MCP block |
 
-The zero-FP guarantee for classes 1–4 is structural: their runtime behavior cannot touch the four canaries (zero legitimate access rate), cannot write persistence targets (benign HOME prefixes filtered), and cannot egress outside the registry allowlist. Fill live PR links after opening the matrix repos.
+The zero-FP guarantee for classes 1–4 is structural: their runtime behavior cannot touch the four canaries (zero legitimate access rate), cannot write persistence targets (benign HOME prefixes filtered), and cannot egress outside the registry allowlist.
 
 ## Gate 6 — Final security & hygiene audit
 
