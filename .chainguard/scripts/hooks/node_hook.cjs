@@ -38,10 +38,17 @@
       if (typeof value === "number") return "fd:" + value;
       if (typeof value === "object") {
         if (typeof value.href === "string") return value.href;
-        if (typeof value.hostname === "string" && value.hostname) {
-          const port = value.port ? ":" + value.port : "";
+        // net.connect({ host, port }) and http.request({ host: "h:443" })
+        // never set hostname — read host, not just hostname.
+        const hostValue =
+          (typeof value.hostname === "string" && value.hostname) ||
+          (typeof value.host === "string" && value.host) ||
+          undefined;
+        if (hostValue) {
+          const port =
+            value.port && !hostValue.includes(":") ? ":" + value.port : "";
           const path = typeof value.path === "string" ? value.path : "";
-          return value.hostname + port + path;
+          return hostValue + port + path;
         }
         if (typeof value.path === "string") return value.path;
         if (typeof value.pathname === "string") return value.pathname;
@@ -115,14 +122,23 @@
     const net = require("net");
     const originalConnect = net.Socket.prototype.connect;
     net.Socket.prototype.connect = function () {
-      const first = arguments[0];
+      // Node's internal normalizeArgs passes a single ARRAY argument:
+      //   [port, host] / [options, callback] / [path, callback]
+      let a0 = arguments[0];
+      let a1 = arguments[1];
       try {
-        if (first && typeof first === "object") {
-          record("net.connect", targetOf(first));
-        } else if (typeof first === "number" && typeof arguments[1] === "string") {
-          record("net.connect", arguments[1] + ":" + first);
-        } else {
-          record("net.connect", targetOf(first));
+        if (Array.isArray(a0)) {
+          a1 = a0[1];
+          a0 = a0[0];
+        }
+        if (a0 && typeof a0 === "object" && !Array.isArray(a0)) {
+          record("net.connect", targetOf(a0));
+        } else if (typeof a0 === "number" && typeof a1 === "string") {
+          record("net.connect", a1 + ":" + a0);
+        } else if (typeof a0 === "string") {
+          record("net.connect", a0);
+        } else if (typeof a0 === "number") {
+          record("net.connect", "fd:" + a0);
         }
       } catch (_err) {
         /* ignore telemetry errors */

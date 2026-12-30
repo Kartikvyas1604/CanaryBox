@@ -70,7 +70,14 @@ class PackageChange:
 
         Requirements/pyproject specs already carry their comparison operator
         in ``version`` (e.g. ``==2.31.0``); lockfiles carry a bare version.
+
+        Direct URL / git+ specs MUST detonate the exact source the PR
+        specifies — never substitute the same-named registry package
+        (a ``git+https://...#egg=requests`` attacker repo must not be
+        replaced by the clean PyPI ``requests``).
         """
+        if self.ecosystem == "pypi" and self.raw_spec and "://" in self.raw_spec:
+            return self.raw_spec
         if self.ecosystem == "npm":
             if self.version:
                 return f"{self.name}@{self.version}"

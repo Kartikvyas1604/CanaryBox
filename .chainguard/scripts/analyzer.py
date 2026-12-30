@@ -314,6 +314,27 @@ def evaluate_registry_verdict(verdict: RegistryVerdict, strict: bool) -> list[Fi
     registry = "registry.npmjs.org" if pkg.ecosystem == "npm" else "pypi.org"
 
     if verdict.error == "non_registry_spec":
+        if pkg.is_local:
+            return findings  # workspace/fixture source: intentional, not an evasion signal
+        findings.append(
+            Finding(
+                rule_id="CBX-URL",
+                severity="WARNING",
+                blocking=False,
+                package=pkg,
+                stage="registry",
+                summary=(
+                    f"NON_REGISTRY_SOURCE: '{pkg.name}' installs from a direct "
+                    "URL/git source, so no official-registry audit applies."
+                ),
+                evidence=f"Spec resolved outside the registries: {pkg.raw_spec}",
+                remediation=(
+                    f"Verify the source repo of '{pkg.name}' in {pkg.location()}; prefer the "
+                    "official registry release. Detonation still executes the exact URL "
+                    "source, so runtime behavior is checked."
+                ),
+            )
+        )
         return findings
     if verdict.error is not None:
         findings.append(

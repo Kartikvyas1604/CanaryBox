@@ -35,7 +35,15 @@ NODE_STAGE_B_SCRIPT = (
     "const p=process.env.CANARYBOX_TARGET_PKG;"
     " import(p).catch(()=>require(p)).catch(()=>{});"
 )
-PYPI_STAGE_B_SCRIPT = "import importlib, os; importlib.import_module(os.environ['CANARYBOX_TARGET_PKG'])"
+PYPI_STAGE_B_SCRIPT = (
+    "import importlib, os\n"
+    "names = [n for n in os.environ.get('CANARYBOX_TARGET_PKGS', '').split(',') if n]\n"
+    "for _n in names:\n"
+    "    try:\n"
+    "        importlib.import_module(_n)\n"
+    "    except BaseException:\n"
+    "        pass\n"
+)
 
 
 def probe_strace() -> bool:
@@ -123,6 +131,7 @@ def build_sandbox_env(
         env["PYTHONPATH"] = os.pathsep.join(pythonpath)
     if target_pkg is not None:
         env["CANARYBOX_TARGET_PKG"] = target_pkg
+        env["CANARYBOX_TARGET_PKGS"] = target_pkg
     return env
 
 
@@ -525,7 +534,7 @@ def detonate_pypi_package(
             if names:
                 env_b = build_sandbox_env(
                     canary_home, hooks_dir, import_hook_log, "pypi",
-                    extra_pythonpath=py_packages, target_pkg=names[0],
+                    extra_pythonpath=py_packages, target_pkg=",".join(names[:5]),
                 )
                 before_home_b = snapshot_paths([canary_home])
                 before_hooks_b = snapshot_paths([git_hooks])

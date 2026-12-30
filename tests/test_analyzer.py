@@ -313,9 +313,25 @@ class TestEvaluateRegistryVerdict(unittest.TestCase):
         self.assertEqual(findings[0].rule_id, "CBX-ERR")
         self.assertFalse(findings[0].blocking)
 
-    def test_non_registry_spec_silent(self) -> None:
+    def test_non_registry_spec_local_silent(self) -> None:
+        pkg = PackageChange(
+            ecosystem="pypi", name="workspace-lib", version=None,
+            raw_spec="./shared/lib", file_path="pyproject.toml", line_number=8,
+            is_transitive=False, is_local=True,
+        )
+        local_verdict = RegistryVerdict(
+            package=pkg, exists=True, age_days=None, typosquat_target=None,
+            edit_distance=None, deprecated_or_yanked=False, error="non_registry_spec",
+        )
+        self.assertEqual(evaluate_registry_verdict(local_verdict, strict=False), [])
+
+    def test_non_registry_spec_url_emits_cbx_url_advisory(self) -> None:
+        """git+/tarball sources must be flagged, never silently skipped."""
         findings = evaluate_registry_verdict(verdict(error="non_registry_spec"), strict=False)
-        self.assertEqual(findings, [])
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].rule_id, "CBX-URL")
+        self.assertFalse(findings[0].blocking)
+        self.assertIn("NON_REGISTRY_SOURCE", findings[0].summary)
 
     def test_deprecated_advisory(self) -> None:
         findings = evaluate_registry_verdict(verdict(deprecated=True), strict=False)
@@ -602,6 +618,59 @@ class TestDeterminism(unittest.TestCase):
         findings = evaluate_detonation(result, CANARIES, NO_PKGS, NO_HOSTS, NO_IPS)
         keys = [f.sort_key() for f in findings]
         self.assertEqual(keys, sorted(keys))
+
+
+class TestInstallSpecUrlSafety(unittest.TestCase):
+    """A git+/#egg= spec must detonate the attacker's URL source, never a
+    same-named clean registry package."""
+
+    def test_pypi_git_url_spec_installs_the_url(self) -> None:
+        pkg = PackageChange(
+            ecosystem="pypi", name="requests", version=None,
+            raw_spec="git+https://github.com/attacker/evil.git#egg=requests",
+            file_path="requirements.txt", line_number=1,
+            is_transitive=False, is_local=False,
+        )
+        self.assertEqual(
+            pkg.install_spec(),
+            "git+https://github.com/attacker/evil.git#egg=requests",
+        )
+
+    def test_pypi_pep508_direct_url(self) -> None:
+        pkg = PackageChange(
+            ecosystem="pypi", name="pkg", version="pkg @ https://x.invalid/a.whl",
+            raw_spec="pkg @ https://x.invalid/a.whl",
+            file_path="requirements.txt", line_number=1,
+            is_transitive=False, is_local=False,
+        )
+        self.assertEqual(pkg.install_spec(), "pkg @ https://x.invalid/a.whl")
+
+    def test_pypi_registry_spec_unchanged(self) -> None:
+        pkg = PackageChange(
+            ecosystem="pypi", name="requests", version="==2.31.0",
+            raw_spec="requests[security]==2.31.0",
+            file_path="requirements.txt", line_number=1,
+            is_transitive=False, is_local=False,
+        )
+        self.assertEqual(pkg.install_spec(), "requests==2.31.0")
+
+    def test_npm_url_spec_aliases_name_to_url(self) -> None:
+        pkg = PackageChange(
+            ecosystem="npm", name="evil", version="https://evil.invalid/pkg.tgz",
+            raw_spec="https://evil.invalid/pkg.tgz",
+            file_path="package.json", line_number=4,
+            is_transitive=False, is_local=False,
+        )
+        self.assertEqual(pkg.install_spec(), "evil@https://evil.invalid/pkg.tgz")
+
+    def test_npm_alias_spec_reaches_real_target(self) -> None:
+        pkg = PackageChange(
+            ecosystem="npm", name="left-pad", version="npm:real-left-pad@^1.3.0",
+            raw_spec="npm:real-left-pad@^1.3.0",
+            file_path="package.json", line_number=4,
+            is_transitive=False, is_local=False,
+        )
+        self.assertEqual(pkg.install_spec(), "left-pad@npm:real-left-pad@^1.3.0")
 
 
 if __name__ == "__main__":
