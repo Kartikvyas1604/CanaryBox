@@ -11,6 +11,7 @@ first retry.  Python 3.13 stdlib only.
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -270,6 +271,61 @@ def write_json_report(path: Path, payload: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
+def write_step_summary(
+    findings: list[Finding],
+    scanned: list[PackageChange],
+    telemetry_layers: list[str],
+) -> None:
+    """Write a human-readable Markdown summary to ``$GITHUB_STEP_SUMMARY``.
+
+    CI systems that support the convention (GitHub Actions, several
+    others) render it beside the raw annotations; absent or unwritable
+    -> silently skipped (DX must never break the check).
+    """
+    env_path = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not env_path:
+        return
+    try:
+        target = Path(env_path)
+        if target.parent and not target.parent.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+        ordered = sorted(findings, key=lambda f: f.sort_key())
+        blocking = [f for f in ordered if f.blocking]
+        advisories = [f for f in ordered if not f.blocking]
+        lines = [
+            "## CanaryBox Supply-Chain Report",
+            "",
+            f"**{len(scanned)}** new/updated npm/PyPI package(s) scanned · "
+            f"telemetry: {', '.join(telemetry_layers) or 'none-active'}",
+            "",
+            "| Rule | Severity | Stage | Package | Location | Verdict |",
+            "|------|----------|-------|---------|----------|---------|",
+        ]
+        if not ordered:
+            lines.append("| — | — | — | — | — | ✅ clean |")
+        for f in ordered:
+            icon = "🛑" if f.blocking else "⚠️"
+            lines.append(
+                f"| {f.rule_id} | {f.severity} | {f.stage} | {f.package.name} | "
+                f"`{f.package.location()}` | {icon} {'blocking' if f.blocking else 'advisory'} |"
+            )
+        lines.append("")
+        if blocking:
+            lines.append(
+                "**Result: ❌ BLOCKED** — "
+                f"{len(blocking)} blocking finding(s), {len(advisories)} advisory. "
+                "See the remediation block in the check log."
+            )
+        else:
+            lines.append(
+                f"**Result: ✅ PASS** — 0 blocking, {len(advisories)} advisory."
+            )
+        with target.open("a", encoding="utf-8") as handle:
+            handle.write("\n".join(lines) + "\n")
+    except OSError:
+        return
+
+
 def emit_report(
     findings: list[Finding],
     scanned: list[PackageChange],
@@ -311,6 +367,8 @@ def emit_report(
         )
         exit_code = 0
 
+    write_step_summary(ordered, scanned, telemetry_layers)
+
     if json_out is not None:
         payload = build_report_payload(
             ordered, scanned, telemetry_layers, registry_verdicts, duration_sec
@@ -330,4 +388,5 @@ __all__ = [
     "package_to_dict",
     "verdict_to_dict",
     "write_json_report",
+    "write_step_summary",
 ]

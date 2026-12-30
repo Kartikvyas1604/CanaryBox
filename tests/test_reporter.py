@@ -263,5 +263,50 @@ class TestEmitReport(unittest.TestCase):
         self.assertEqual(data["counts"]["scanned"], 0)
 
 
+def _emit_with_stdout(findings, scanned, layers, json_out=None) -> tuple[int, str]:
+    buffer = io.StringIO()
+    with redirect_stdout(buffer):
+        code = emit_report(findings, scanned, layers, json_out)
+    return code, buffer.getvalue()
+
+
+class TestStepSummary(unittest.TestCase):
+    def _run_with_summary_env(self, findings, scanned) -> tuple[int, str]:
+        with tempfile.TemporaryDirectory(prefix="cbx-summary-") as tmp:
+            summary = Path(tmp) / "summary.md"
+            previous = os.environ.get("GITHUB_STEP_SUMMARY")
+            os.environ["GITHUB_STEP_SUMMARY"] = str(summary)
+            try:
+                code, _ = _emit_with_stdout(findings, scanned, ["fs_sha256"])
+            finally:
+                if previous is None:
+                    os.environ.pop("GITHUB_STEP_SUMMARY", None)
+                else:
+                    os.environ["GITHUB_STEP_SUMMARY"] = previous
+            return code, summary.read_text(encoding="utf-8") if summary.exists() else ""
+
+    def test_summary_written_on_block(self) -> None:
+        code, summary = self._run_with_summary_env([finding()], [pkg()])
+        self.assertEqual(code, 1)
+        self.assertIn("## CanaryBox Supply-Chain Report", summary)
+        self.assertIn("| CBX-005 | CRITICAL | registry | reqeusts | `requirements.txt:12` |", summary)
+        self.assertIn("**Result: ❌ BLOCKED**", summary)
+
+    def test_summary_written_on_pass(self) -> None:
+        code, summary = self._run_with_summary_env([], [pkg()])
+        self.assertEqual(code, 0)
+        self.assertIn("**Result: ✅ PASS**", summary)
+        self.assertIn("0 blocking, 0 advisory", summary)
+
+    def test_summary_skipped_without_env(self) -> None:
+        previous = os.environ.pop("GITHUB_STEP_SUMMARY", None)
+        try:
+            code, out = _emit_with_stdout([finding()], [pkg()], ["fs_sha256"])
+            self.assertEqual(code, 1)
+        finally:
+            if previous is not None:
+                os.environ["GITHUB_STEP_SUMMARY"] = previous
+
+
 if __name__ == "__main__":
     unittest.main()
