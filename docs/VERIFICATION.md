@@ -34,7 +34,23 @@ resolved shape: presubmit trigger, packages listed, egress
 
 - Egress allowlist contains **only** the two official registries + their file CDN.
 - `cmd` resolves `python3` → `python3.13` → explicit exit 2, then `exec`s the check.
-- **Still requiring execution:** a live sandbox-plane run or PR to confirm the `environment.packages` names resolve in the Wolfi APKINDEX at check time (`chainctl checks run .` is blocked only on interactive Chainguard auth: `chainctl auth login --audience https://console-api.enforce.dev` — two commands, no GitHub PR needed).
+- `chainctl checks explain .` (offline config resolution) confirms the
+resolved shape: presubmit trigger, packages listed, egress
+`registry.npmjs.org, pypi.org, files.pythonhosted.org` with
+"off-list connections are refused", 15m timeout, and the exact
+`[sh, -c, ...]` step.
+
+- **Runtime entitlement (2026-12-31):** `chainctl` installed ✓, auth ✓
+(`chainctl auth status` → `Valid | True`), Checks terms ✓, GitHub repo
+**linked automatically** (`chainctl checks run` resolves
+`github.com/Kartikvyas1604/CanaryBox@a4d9553`). The sandbox run is
+blocked on one interactive owner-only command — the Starter legal
+agreement:
+
+```bash
+chainctl develop init --parent 244dff9a9cb001ee666109681bd0c2d54a1e1f8f
+chainctl checks run . --parent 244dff9a9cb001ee666109681bd0c2d54a1e1f8f
+```
 
 ## Gate 2 — 100% automated test pass
 

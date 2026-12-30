@@ -5,12 +5,37 @@ This is the only remaining work between the current local-verified state
 requires a GitHub account + push access and a Chainguard Checks-enabled
 repository — nothing else.
 
-## Phase 0 — Install chainctl (5 min)
+## Phase 0 — Install chainctl (5 min) ✅ EXECUTED
 
 ```bash
-# macOS / Linux
-brew install chainguard-dev/tap/chainctl   # or: see chainctl releases page
+brew tap chainguard-dev/tap && brew install chainguard-dev/tap/chainctl
 chainctl version
+```
+
+**Executed 2026-12-31:** `chainctl` (darwin/arm64) installed; auth
+completed via browser sign-in (`chainctl auth status` → `Valid | True`);
+starter organization `no-hat-hackers` (id `244dff9a9cb001ee666109681bd0c2d54a1e1f8f`);
+Checks terms accepted (`chainctl checks accept-terms --yes`).
+
+**One command remains for the repo owner** — Chainguard's Starter legal
+agreement is interactive by design:
+
+```bash
+chainctl develop init --parent 244dff9a9cb001ee666109681bd0c2d54a1e1f8f
+```
+
+This enables Checks on the organization (500 vCPU-hours/month included).
+GitHub is already linked: `chainctl checks run` resolves this repo to
+`github.com/Kartikvyas1604/CanaryBox@a4d9553`.
+
+After that single command:
+
+```bash
+chainctl checks run . --parent 244dff9a9cb001ee666109681bd0c2d54a1e1f8f   # live microVM, no PR needed
+chainctl checks describe   # workflows/checks/steps of the run
+chainctl checks logs       # full check log
+chainctl checks events     # recorded events (syscall/egress evidence)
+chainctl checks egress     # network destinations tried, off-list refusals
 ```
 
 ## Phase 1 — Gate 1: config validation ✅ EXECUTED (real output)
@@ -52,23 +77,22 @@ The cmd form was additionally smoke-tested: the `sh -c` string resolves
 
 ## Phase 2 — Gate 3: probe PR (10 min)
 
-**FAST PATH — sandbox-plane run, NO GitHub PR needed (recommended first):**
-`chainctl` can execute the check on Chainguard's own sandbox plane
-directly from a local commit, advisory:
+**Phase 2 fast path — sandbox-plane run, NO GitHub PR needed:**
+`chainctl checks run .` executes the check on Chainguard's own sandbox
+plane directly from a local commit, advisory.
+
+**Executed state (2026-12-31):** auth ✓, Checks terms ✓, GitHub repo
+linked (`github.com/Kartikvyas1604/CanaryBox@a4d9553` — resolved by
+chainctl automatically). The run is blocked on exactly one interactive
+command — the Starter legal agreement, which only the organization
+owner can accept:
 
 ```bash
-chainctl auth login --audience https://console-api.enforce.dev   # browser sign-in (you)
-chainctl checks accept-terms                                     # if prompted
-chainctl checks run .                                            # live microVM run
-chainctl checks describe / chainctl checks logs / chainctl checks events   # evidence
-chainctl checks egress                                           # verify off-list refusals
+chainctl develop init --parent 244dff9a9cb001ee666109681bd0c2d54a1e1f8f
+chainctl checks run . --parent 244dff9a9cb001ee666109681bd0c2d54a1e1f8f
+chainctl checks logs   # paste into VERIFICATION.md Gate 3
+chainctl checks egress # verify off-list refusals
 ```
-
-This answers — without opening a single PR — whether Wolfi packages
-resolve, whether `PROBE_STRACE=OK/BLOCKED`, and the real boot + fast-path
-time with `gcc`+`glibc-dev`. Record the outputs in VERIFICATION.md Gate 3.
-(A `--parent` group is required: pass `--parent <group>` or set
-`$CHAINCTL_SANDBOX_GROUP`.)
 
 **PR path** (also validates the PR-integration UI): create
 `.chainguard/ci/probe.yaml` **on a test branch** (never merge it; delete
