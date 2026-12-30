@@ -1,4 +1,4 @@
-"""One-off Chainguard diagnostic v4: npmrc variants + approval inspection."""
+"""One-off Chainguard diagnostic v5: approve -> reinstall flow."""
 import json
 import os
 import subprocess
@@ -8,26 +8,16 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / ".chainguard" / "scripts"))
 
-def run(cmd, env, cwd, timeout=90):
-    proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout)
+def run(cmd, env, cwd, timeout=120):
+    proc = subprocess.run(cmd, cwd=str(cwd), env=env, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
     return proc.returncode, (proc.stdout or "")[-900:], (proc.stderr or "")[-900:]
-
-print("=== npm install-scripts ls (approval store shape) ===")
-code, out, err = run(["npm", "install-scripts", "ls"], dict(os.environ), Path.cwd())
-print("exit:", code)
-print(out[-600:])
-print(err[-300:])
-
-print("=== npm help install-scripts ===")
-code, out, err = run(["npm", "help", "install-scripts"], dict(os.environ), Path.cwd())
-print((out or err)[-1200:])
 
 fixture = Path.cwd() / "tests" / "fixtures" / "npm-cred-stealer"
 sandbox = Path(tempfile.mkdtemp(prefix="cbx-diag-"))
 (sandbox / "package.json").write_text(json.dumps({"name": "diag", "private": True}))
 home = Path(tempfile.mkdtemp(prefix="cbx-diag-home-"))
 hook_log = sandbox / "hook.jsonl"
-base_env = {
+env = {
     "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
     "HOME": str(home),
     "TMPDIR": "/tmp",
@@ -42,19 +32,26 @@ def canary_hits():
         return 0
 
 install_cmd = ["npm", "install", "--no-audit", "--no-fund", "--no-progress", "--loglevel=warn", f"file:{fixture}"]
-attempts = [
-    ("npmrc-kebab-name", "allow-scripts=npm-cred-stealer\n"),
-    ("npmrc-kebab-star", "allow-scripts=*\n"),
-    ("npmrc-camel-name", "allowScripts=npm-cred-stealer\n"),
-    ("npmrc-true-name", "allow-scripts=true\n"),
-]
-for name, npmrc in attempts:
-    hook_log.write_text("")
-    (sandbox / ".npmrc").write_text(npmrc)
-    code, out, err = run(install_cmd, base_env, sandbox)
-    hits = canary_hits()
-    print(f"=== ATTEMPT {name}: exit={code} canary_hits={hits}")
-    if err:
-        print(f"  stderr: {err.strip()[:350]!r}")
-    if hits:
-        print("  *** SCRIPTS RAN ***")
+
+print("=== install #1 (scripts blocked) ===")
+code, out, err = run(install_cmd, env, sandbox)
+print("exit:", code, "| canary:", canary_hits())
+print((err or "")[:300])
+
+print("=== approve ===")
+code, out, err = run(["npm", "install-scripts", "approve", "npm-cred-stealer"], env, sandbox)
+print("exit:", code)
+print("out:", (out or "")[:400])
+print("err:", (err or "")[:400])
+
+print("=== files changed by approve ===")
+code, out, err = run(["find", ".", "-maxdepth", "2", "-newer", "package.json", "-type", "f"], env, sandbox)
+print(out[:600])
+
+print("=== install #2 (scripts allowed?) ===")
+hook_log.write_text("")
+code, out, err = run(install_cmd, env, sandbox)
+print("exit:", code, "| canary_hits:", canary_hits())
+print((err or "")[:400])
+if canary_hits():
+    print("*** SCRIPTS RAN — canary read captured ***")
