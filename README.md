@@ -129,21 +129,21 @@ python3 .chainguard/scripts/canarybox.py [--base REF] [--head REF] [--strict]
 
 ---
 
-## Tests — 204 automated tests, zero mocks
+## Tests — 212 automated tests, zero mocks
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-- `tests/test_diff_parser.py` — all 7 manifest/lockfile formats over **real git repos**, monorepos, line numbers, multi-commit PR base resolution (35 tests)
-- `tests/test_registry_audit.py` — Damerau-Levenshtein, 404s, age thresholds, live registry audits (21)
+- `tests/test_diff_parser.py` — all 7 manifest/lockfile formats over **real git repos**, monorepos, line numbers, multi-commit PR base resolution with fork-point semantics (36 tests)
+- `tests/test_registry_audit.py` — Damerau-Levenshtein, 404s, age thresholds, live registry audits, npm: alias auditing of the real install target (23)
 - `tests/test_analyzer.py` — real-shaped strace lines, JSONL hooks, CBX-001..006 outcomes, URL-spec detonation safety, determinism (58)
 - `tests/test_detonator.py` — env scrubbing, process-group lifecycle, strace probe honesty, local-path resolution, PyPI import discovery, the exact Stage B import script (18)
 - `tests/test_canary_env.py` — honeypot planting, snapshot diffing, benign-prefix FP filters (14)
-- `tests/test_reporter.py` — annotation protocol, ≤ 3,500-byte budget, schema 2.0 (20)
+- `tests/test_reporter.py` — annotation protocol, ≤ 3,500-byte budget, schema 2.0, GITHUB_STEP_SUMMARY rendering (23)
 - `tests/test_canarybox.py` — CLI flags, fast path, capping, telemetry honesty, direct-deps-first capping, tooling-availability advisory (21)
 - `tests/test_node_hook.py` — real node processes asserting the emitted hook telemetry (4)
-- `tests/test_e2e_detonation.py` — **real end-to-end detonation** of the disclosed fixtures and real popular packages, incl. the Linux-strace kernel-layer test (13)
+- `tests/test_e2e_detonation.py` — **real end-to-end detonation** of the disclosed fixtures and real popular packages, incl. Linux-strace and LD_PRELOAD-shim kernel-layer tests (15)
 
 ### Disclosed attack fixtures (`tests/fixtures/`, harmless by construction)
 
@@ -157,6 +157,8 @@ python3 -m unittest discover -s tests -v
 All fixture "secrets" are CanaryBox decoys and all "attacker" domains are RFC 2606 `.invalid` — they can never resolve, route, or hold anything real. The fixtures are committed **only** inside this repo's test suite; they are not published to any registry.
 
 **Kernel-layer verification:** the strace path is exercised for real — the full suite (including the shell-stealer kernel test) runs green inside a Debian bookworm container with `strace` available, catching the shell-only attack through the kernel `openat()` syscall.
+
+**ptrace-restricted fallback:** if the microVM denies ptrace, CanaryBox compiles an `LD_PRELOAD` C shim at run time (`gcc`) that interposes `open/openat/connect/execve` for every dynamically-linked process — shell utilities and native binaries included — and feeds the same CBX policy. Verified in the container: shell-only canary read → `CBX-001`, `/dev/tcp` egress attempt → `CBX-004`, strace disabled throughout. The `ld_preload_shim` layer is listed in the telemetry summary only when the shim is actually built and used.
 
 ---
 

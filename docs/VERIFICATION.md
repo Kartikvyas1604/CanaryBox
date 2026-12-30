@@ -18,18 +18,18 @@ What was verified locally, and what was not:
 
 ## Gate 2 — 100% automated test pass
 
-**Status: PASS — 192/192 tests OK on macOS (python 3.12.13) and 187/187 OK inside a real Debian bookworm Linux container with strace available (the Linux-only kernel test runs there; it skips on macOS where ptrace does not exist).**
+**Status: PASS — 212/212 tests OK on macOS (python 3.12.13) and 209/209 OK inside a real Debian bookworm Linux container with strace + gcc available (the Linux-only kernel/shim tests run there; they skip on macOS where ptrace and ELF preloading do not apply).**
 
 ```text
 $ python3 -m unittest discover -s tests
-Ran 192 tests in 52.137s
+Ran 212 tests in 42.367s
 
-OK (skipped=1)   # macOS: the Linux-strace E2E; runs green in the container
+OK (skipped=3)   # macOS: the 3 Linux-only strace/LD_PRELOAD-shim E2E tests; all green in the container
 ```
 
 The system `python3` (3.9.6, no `tomllib`) is rejected at startup with an explicit message (exit 2) — Python ≥ 3.11 is a documented requirement, not a silent failure.
 
-Suite breakdown: diff_parser 35 · registry_audit 21 (incl. live registry) · analyzer 58 · detonator 18 · canary_env 14 · reporter 20 · CLI 21 · node_hook 4 (real node processes) · **E2E detonation 13 (real installs/imports, no mocks)**.
+Suite breakdown: diff_parser 36 · registry_audit 23 (incl. live registry + npm-alias audit) · analyzer 58 · detonator 18 · canary_env 14 · reporter 23 · CLI 21 · node_hook 4 (real node processes) · **E2E detonation 15 (real installs/imports, no mocks; incl. Linux-strace and LD_PRELOAD-shim kernel-layer tests)**.
 
 E2E proof points (all real subprocess execution):
 - `npm-cred-stealer` → blocked, `CBX-001` + `CBX-004`, annotation `package.json:5`
@@ -59,8 +59,8 @@ OK
 - Full suite green on Linux with strace available (187/187 at that revision).
 
 What REMAINS unverified and must come from a live Chainguard Checks run:
-- Whether `ptrace`/`strace` is permitted inside Chainguard's microVM (the runtime `probe_strace()` decides honestly at run time — if blocked, the layer is NOT claimed and detection falls back to hooks + SHA-256 diffing, which still catch credential access through Python/Node APIs but not shell utilities).
-- Whether the `CHAINGUARD_BASE_REVISION` env var exists, how `/work` checks out PRs (merge commit vs branch tip), and whether `python-3.13`/`py3-pip` are the exact Wolfi package names. The probe PR must print `env`, `git log -n 3 --decorate`, and `command -v python3 python3.13` — then `resolve_base_ref()` and the package list get their final calibration.
+- Whether `ptrace`/`strace` is permitted inside Chainguard's microVM (the runtime `probe_strace()` decides honestly at run time — if blocked, the layer is NOT claimed and the **LD_PRELOAD shim takes over**: a C interposer compiled at run time when `gcc` is present that catches shell utilities (`cat`, `curl`, `/dev/tcp` reverse shells) and native binaries through kernel-adjacent `open/openat/connect/execve` interception — verified end to end in the Debian container with `CBX-001` for a shell-only canary read and `CBX-004` for a `/dev/tcp` egress attempt, both with strace disabled).
+- Whether the `CHAINGUARD_BASE_REVISION` env var exists, how `/work` checks out PRs (merge commit vs branch tip), and whether `python-3.13`/`py3-pip` are the exact Wolfi package names. The probe PR must print `env`, `git log -n 3 --decorate`, and `command -v python3 python3.13 gcc` — then `resolve_base_ref()` and the package list get their final calibration.
 - The exact PR annotation rendering the Chainguard UI produces.
 
 ## Gate 4 — Best-save PR proof
