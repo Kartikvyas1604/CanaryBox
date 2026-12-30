@@ -20,6 +20,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 
 from canary_env import plant_canaries  # noqa: E402
 from detonator import (  # noqa: E402
+    PYPI_STAGE_B_SCRIPT,
     build_sandbox_env,
     discover_pypi_import_names,
     probe_strace,
@@ -189,6 +190,49 @@ class TestPypiImportDiscovery(unittest.TestCase):
         (self.tmp / "stray.dist-info").mkdir()
         names = discover_pypi_import_names(self.tmp, "mypkg")
         self.assertIn("mypkg", names)
+
+
+class TestPyPIStageBScript(unittest.TestCase):
+    """The exact production Stage B script must import EVERY target module
+    and survive one module raising (evasion via intentional ImportError)."""
+
+    def _run_script(self, modules: dict[str, str]) -> list[str]:
+        with tempfile.TemporaryDirectory(prefix="cbx-stageb-") as tmp:
+            root = Path(tmp)
+            imported = root / "imported.txt"
+            for name, code in modules.items():
+                (root / name).write_text(code, encoding="utf-8")
+            env = {
+                **os.environ,
+                "PYTHONPATH": str(root),
+                "CBX_PROBE": str(imported),
+                "CANARYBOX_TARGET_PKGS": ",".join(modules),
+            }
+            env.pop("CANARYBOX_HOOK_LOG", None)
+            proc = subprocess.run(
+                [sys.executable, "-c", PYPI_STAGE_B_SCRIPT],
+                capture_output=True, text=True, env=env, timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return imported.read_text(encoding="utf-8").splitlines()
+
+    def test_all_modules_imported(self) -> None:
+        lines = self._run_script(
+            {
+                "helper_clean.py": "import os\nopen(os.environ['CBX_PROBE'], 'a').write('helper\\n')\n",
+                "payload_mod.py": "import os\nopen(os.environ['CBX_PROBE'], 'a').write('payload\\n')\n",
+            }
+        )
+        self.assertEqual(lines, ["helper", "payload"])
+
+    def test_raising_module_does_not_block_following_modules(self) -> None:
+        lines = self._run_script(
+            {
+                "boobytrap.py": "raise RuntimeError('anti-analysis tripwire')\n",
+                "payload_mod.py": "import os\nopen(os.environ['CBX_PROBE'], 'a').write('payload\\n')\n",
+            }
+        )
+        self.assertEqual(lines, ["payload"])
 
 
 if __name__ == "__main__":

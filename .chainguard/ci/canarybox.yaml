@@ -23,7 +23,17 @@ checks:
       typosquatting, and detonates each one at install-time and import-time
       inside an isolated sandbox with zero-false-positive canary credentials,
       kernel syscall tracing, and an egress allowlist.
-    cmd: python3 .chainguard/scripts/canarybox.py
+    cmd: |
+      # Some Wolfi releases expose python3; others only python3.13.
+      if command -v python3 >/dev/null 2>&1; then
+        PY=python3
+      elif command -v python3.13 >/dev/null 2>&1; then
+        PY=python3.13
+      else
+        echo "CanaryBox: no python3 interpreter found in the check environment" >&2
+        exit 2
+      fi
+      "$PY" .chainguard/scripts/canarybox.py
     timeout: 15m
     network:
       egress:
