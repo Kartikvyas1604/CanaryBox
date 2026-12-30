@@ -33,7 +33,12 @@ message names the offending package — fix that one line in
 ## Phase 2 — Gate 3: probe PR (10 min)
 
 Create `.chainguard/ci/probe.yaml` **on a test branch** (never merge it;
-delete it after):
+delete it after).  NOTE: this file intentionally uses `cmd:` — the same
+field the production workflow uses — because the exact schema field
+(`cmd` vs `script`) is itself something the Hour-1 probe must confirm
+against `chainctl checks validate .`; the two sources in the original
+spec disagreed, so mirror the production file and let the validator
+settle it:
 
 ```yaml
 version: 1
@@ -50,7 +55,7 @@ environment:
     - glibc-dev
 checks:
   probe:
-    script: |
+    cmd: |
       set -eu
       echo "=== RUNTIME FACTS ==="
       python3 --version 2>&1 || python3.13 --version
