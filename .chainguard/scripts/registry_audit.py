@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
 
-from models import PackageChange, RegistryVerdict, normalize_npm_name, normalize_pypi_name
+from models import PackageChange, RegistryVerdict, normalize_npm_name, normalize_pypi_name, resolve_npm_alias
 
 USER_AGENT = "CanaryBox/2.0"
 DEFAULT_TIMEOUT = 8.0
@@ -318,15 +318,18 @@ def _audit_uncached(
         )
 
     popular = top_packages.get(pkg.ecosystem, frozenset())
-    normalized = normalize_for_compare(pkg.name, pkg.ecosystem)
+    # npm: aliases install the TARGET package — audit what actually
+    # installs, never the alias folder name.
+    audit_name, _audit_spec = resolve_npm_alias(pkg) if pkg.ecosystem == "npm" else (pkg.name, pkg.version)
+    normalized = normalize_for_compare(audit_name, pkg.ecosystem)
     typosquat: tuple[str, int] | None = None
     if popular and normalized not in popular:
-        typosquat = find_typosquat_match(pkg.name, popular, pkg.ecosystem)
+        typosquat = find_typosquat_match(audit_name, popular, pkg.ecosystem)
 
     if pkg.ecosystem == "npm":
-        status, payload, error = fetch_npm_metadata(pkg.name)
+        status, payload, error = fetch_npm_metadata(audit_name)
     else:
-        status, payload, error = fetch_pypi_metadata(pkg.name)
+        status, payload, error = fetch_pypi_metadata(audit_name)
 
     if status == 404:
         # Hallucinated name: nothing is registered under it.  Keep the

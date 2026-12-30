@@ -116,6 +116,40 @@ class TestTyposquatMatcher(unittest.TestCase):
         self.assertEqual(match[0], "lodash")
 
 
+class TestNpmAliasResolution(unittest.TestCase):
+    """npm: aliases install the TARGET package — the audit must query the
+    real install target, never the alias folder name (verified live)."""
+
+    def test_alias_shapes(self) -> None:
+        from models import resolve_npm_alias
+
+        def mk(version: str) -> PackageChange:
+            return PackageChange(
+                ecosystem="npm", name="safe", version=version, raw_spec=version,
+                file_path="package.json", line_number=4,
+                is_transitive=False, is_local=False,
+            )
+
+        self.assertEqual(resolve_npm_alias(mk("npm:left-pad@1.3.0")), ("left-pad", "@1.3.0"))
+        self.assertEqual(resolve_npm_alias(mk("npm:@scope/pkg@^1.2")), ("@scope/pkg", "@^1.2"))
+        self.assertEqual(resolve_npm_alias(mk("npm:@scope/pkg")), ("@scope/pkg", None))
+        self.assertEqual(resolve_npm_alias(mk("npm:typosquat")), ("typosquat", None))
+        self.assertEqual(resolve_npm_alias(mk("^4.17.21")), ("safe", "^4.17.21"))
+        self.assertEqual(resolve_npm_alias(mk("git+https://x")), ("safe", "git+https://x"))
+
+    @unittest.skipUnless(NETWORK_OK, "live registry not reachable")
+    def test_alias_audits_real_target_not_alias_name(self) -> None:
+        alias = PackageChange(
+            ecosystem="npm", name="some-random-alias-name", version="npm:is-odd@3.0.1",
+            raw_spec="npm:is-odd@3.0.1", file_path="package.json", line_number=4,
+            is_transitive=False, is_local=False,
+        )
+        verdict = audit_package_registry(alias, DATA_DIR)
+        # 'some-random-alias-name' is not registered; is-odd is.  Auditing
+        # the alias would have produced a false CBX-005 hallucination.
+        self.assertTrue(verdict.exists, "must audit the npm: target, not the alias")
+
+
 class TestDatasets(unittest.TestCase):
     def test_real_datasets_meet_the_floor(self) -> None:
         npm = load_top_packages(DATA_DIR, "npm")

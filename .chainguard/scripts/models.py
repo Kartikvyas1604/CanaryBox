@@ -90,6 +90,30 @@ class PackageChange:
         return self.name
 
 
+def resolve_npm_alias(pkg: PackageChange) -> tuple[str, str | None]:
+    """Resolve an ``npm:<real-pkg>[@spec]`` alias to its install target.
+
+    ``"safe": "npm:typosquat@1.0.0"`` installs registry package
+    ``typosquat@1.0.0`` under the folder name ``safe`` — the audit must
+    therefore query ``typosquat``, never the alias.  Non-alias specs
+    return the package unchanged.
+    """
+    spec = (pkg.version or pkg.raw_spec or "").strip()
+    if not spec.startswith("npm:"):
+        return pkg.name, pkg.version
+    target = spec[len("npm:"):]
+    if target.startswith("@"):  # scoped: @scope/pkg@spec
+        slash = target.find("/")
+        at = target.find("@", slash + 1) if slash != -1 else -1
+        if at != -1:
+            return target[:at], target[at:]
+        return target, None
+    at = target.find("@")
+    if at > 0:
+        return target[:at], target[at:]
+    return target, None
+
+
 @dataclass(frozen=True)
 class RegistryVerdict:
     """Result of auditing one package against its live official registry."""
