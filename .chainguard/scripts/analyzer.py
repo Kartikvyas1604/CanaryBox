@@ -551,13 +551,25 @@ def _host_allowed(host: str, allowed_hosts: frozenset[str]) -> bool:
 
 
 def _split_host_port(target: str) -> tuple[str, str]:
-    """Split 'host:port' or 'scheme://host[:port]/path' into (host, port)."""
+    """Split 'host:port' or 'scheme://host[:port]/path' into (host, port).
+
+    Bracketed IPv6 (``[::1]:443``) is unbracketed so IP-literal matching
+    and loopback checks operate on the bare address — leaving brackets in
+    would false-positive CBX-004 on every IPv6 connect, including
+    loopback and allowed registry addresses.
+    """
     candidate = target.strip()
     if "://" in candidate:
         candidate = candidate.split("://", 1)[1]
     slash = candidate.find("/")
     if slash != -1:
         candidate = candidate[:slash]
+    if candidate.startswith("[") and "]" in candidate:
+        close = candidate.find("]")
+        host = candidate[1:close]
+        rest = candidate[close + 1:]
+        port = rest[1:] if rest.startswith(":") else ""
+        return host, port
     if candidate.rsplit(":", 1)[-1].isdigit() and ":" in candidate:
         host, port = candidate.rsplit(":", 1)
         return host, port

@@ -127,25 +127,66 @@ static void render_flags(char *out, size_t cap, int oflag)
         snprintf(out, cap, "O_RDONLY");
 }
 
+/* Shared open(2)/openat(2) telemetry, reused by the 64-bit variants
+ * (glibc's _FORTIFY_SOURCE redirects many callers to open64/openat64,
+ * which would silently bypass plain open/openat interposition). */
+static int open_with_telemetry(const char *op_name, int (*real)(const char *, int, ...),
+                               const char *path, int oflag, mode_t mode, int has_mode)
+{
+    int rc;
+    char flags[96];
+
+    rc = has_mode ? real(path, oflag, mode) : real(path, oflag);
+    render_flags(flags, sizeof(flags), oflag);
+    record_event(op_name, path, flags, rc);
+    return rc;
+}
+
+static int openat_with_telemetry(int (*real)(int, const char *, int, ...),
+                                 int dirfd, const char *path, int oflag,
+                                 mode_t mode, int has_mode)
+{
+    int rc;
+    char flags[96];
+
+    rc = has_mode ? real(dirfd, path, oflag, mode) : real(dirfd, path, oflag);
+    render_flags(flags, sizeof(flags), oflag);
+    record_event("shim.openat", path, flags, rc);
+    return rc;
+}
+
 int open(const char *path, int oflag, ...)
 {
     static int (*real_open)(const char *, int, ...) = NULL;
     va_list ap;
     mode_t mode = 0;
-    int rc;
-    char flags[96];
+    int has_mode = (oflag & O_CREAT) != 0;
 
     if (!real_open)
         real_open = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open");
-    if (oflag & O_CREAT) {
+    if (has_mode) {
         va_start(ap, oflag);
         mode = (mode_t)va_arg(ap, int);
         va_end(ap);
     }
-    rc = (oflag & O_CREAT) ? real_open(path, oflag, mode) : real_open(path, oflag);
-    render_flags(flags, sizeof(flags), oflag);
-    record_event("shim.open", path, flags, rc);
-    return rc;
+    return open_with_telemetry("shim.open", real_open, path, oflag, mode, has_mode);
+}
+
+int open64(const char *path, int oflag, ...)
+{
+    static int (*real_open64)(const char *, int, ...) = NULL;
+    va_list ap;
+    mode_t mode = 0;
+    int has_mode = (oflag & O_CREAT) != 0;
+
+    if (!real_open64)
+        real_open64 = (int (*)(const char *, int, ...))dlsym(RTLD_NEXT, "open64");
+    if (has_mode) {
+        va_start(ap, oflag);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    return open_with_telemetry("shim.open", real_open64, path, oflag, mode, has_mode);
 }
 
 int openat(int dirfd, const char *path, int oflag, ...)
@@ -153,21 +194,34 @@ int openat(int dirfd, const char *path, int oflag, ...)
     static int (*real_openat)(int, const char *, int, ...) = NULL;
     va_list ap;
     mode_t mode = 0;
-    int rc;
-    char flags[96];
+    int has_mode = (oflag & O_CREAT) != 0;
 
     if (!real_openat)
         real_openat = (int (*)(int, const char *, int, ...))dlsym(RTLD_NEXT, "openat");
-    if (oflag & O_CREAT) {
+    if (has_mode) {
         va_start(ap, oflag);
         mode = (mode_t)va_arg(ap, int);
         va_end(ap);
     }
-    rc = (oflag & O_CREAT) ? real_openat(dirfd, path, oflag, mode)
-                           : real_openat(dirfd, path, oflag);
-    render_flags(flags, sizeof(flags), oflag);
-    record_event("shim.openat", path, flags, rc);
-    return rc;
+    return openat_with_telemetry(real_openat, dirfd, path, oflag, mode, has_mode);
+}
+
+int openat64(int dirfd, const char *path, int oflag, ...)
+{
+    static int (*real_openat64)(int, const char *, int, ...) = NULL;
+    va_list ap;
+    mode_t mode = 0;
+    int has_mode = (oflag & O_CREAT) != 0;
+
+    if (!real_openat64)
+        real_openat64 =
+            (int (*)(int, const char *, int, ...))dlsym(RTLD_NEXT, "openat64");
+    if (has_mode) {
+        va_start(ap, oflag);
+        mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+    }
+    return openat_with_telemetry(real_openat64, dirfd, path, oflag, mode, has_mode);
 }
 
 int connect(int fd, const struct sockaddr *addr, socklen_t len)
