@@ -208,6 +208,21 @@ def run_pipeline(
 # ---------------------------------------------------------------------------
 
 
+def _ensure_python_support() -> None:
+    """Fail fast with a clear message when the interpreter is too old.
+
+    ``tomllib`` (pyproject/uv.lock parsing) requires Python 3.11+; the
+    check targets Python 3.13 on Wolfi but degrades gracefully.
+    """
+    if sys.version_info < (3, 11):
+        print(
+            f"canarybox: requires Python 3.11+ (tomllib); found "
+            f"{sys.version_info.major}.{sys.version_info.minor}.",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="canarybox",
@@ -222,10 +237,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--allowlist", default=None, help="path to canarybox-allowlist.txt (default: .chainguard/canarybox-allowlist.txt)")
     parser.add_argument("--json-out", default=None, help="write the schema-2.0 JSON report to this path")
     parser.add_argument("--max-packages", type=int, default=DEFAULT_MAX_PACKAGES, help=f"maximum packages to detonate (default: {DEFAULT_MAX_PACKAGES})")
+    parser.add_argument("--version", action="version", version="CanaryBox 2.0")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
+    _ensure_python_support()
     parser = build_arg_parser()
     args = parser.parse_args(argv)
     repo_root = Path.cwd()
