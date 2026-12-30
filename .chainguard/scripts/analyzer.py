@@ -208,7 +208,7 @@ def _parse_strace_line(line: str) -> dict[str, str] | None:
             "call": "connect",
             "result": connect_match.group("result"),
         }
-        errno_match = _CONNECT_ERRNO_RE.search(line[line.find("="):] if "=" in line else "")
+        errno_match = _CONNECT_ERRNO_RE.search(line[line.rfind("="):] if "=" in line else "")
         if connect_match.group("result").startswith("-"):
             if errno_match:
                 event["errno"] = errno_match.group("errno")
@@ -539,10 +539,12 @@ def _split_host_port(target: str) -> tuple[str, str]:
 def _dropped_executables(violations: tuple[str, ...]) -> list[str]:
     paths: list[str] = []
     for entry in violations:
-        match = re.match(r"^(ADDED|MODIFIED) (?P<path>\S+) \(mode \d+\)\(executable\)?", entry)
-        match2 = re.match(r"^(?:ADDED|MODIFIED) (?P<path>\S+) \(mode [0-7]+\)\s*(?P<exec>\(executable\))?", entry)
-        if match2 and match2.group("exec"):
-            paths.append(match2.group("path"))
+        match = re.match(
+            r"^(?:ADDED|MODIFIED) (?P<path>\S+) \(mode [0-7]+\)\s*(?P<exec>\(executable\))?",
+            entry,
+        )
+        if match and match.group("exec"):
+            paths.append(match.group("path"))
     return paths
 
 
