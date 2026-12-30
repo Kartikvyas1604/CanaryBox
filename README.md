@@ -129,7 +129,7 @@ python3 .chainguard/scripts/canarybox.py [--base REF] [--head REF] [--strict]
 
 ---
 
-## Tests — 183 automated tests, zero mocks
+## Tests — 186 automated tests, zero mocks
 
 ```bash
 python3 -m unittest discover -s tests -v
@@ -141,8 +141,8 @@ python3 -m unittest discover -s tests -v
 - `tests/test_detonator.py` — env scrubbing, process-group lifecycle, strace probe honesty, local-path resolution, PyPI import discovery (16)
 - `tests/test_canary_env.py` — honeypot planting, snapshot diffing, benign-prefix FP filters (14)
 - `tests/test_reporter.py` — annotation protocol, ≤ 3,500-byte budget, schema 2.0 (20)
-- `tests/test_canarybox.py` — CLI flags, fast path, capping, telemetry honesty (18)
-- `tests/test_e2e_detonation.py` — **real end-to-end detonation** of the disclosed fixtures and real popular packages (10)
+- `tests/test_canarybox.py` — CLI flags, fast path, capping, telemetry honesty, tooling-availability advisory (19)
+- `tests/test_e2e_detonation.py` — **real end-to-end detonation** of the disclosed fixtures and real popular packages (12)
 
 ### Disclosed attack fixtures (`tests/fixtures/`, harmless by construction)
 

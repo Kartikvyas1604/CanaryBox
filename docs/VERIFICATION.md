@@ -40,22 +40,23 @@ checks:
 
 ## Gate 2 — 100% automated test pass
 
-**Status: PASS — 183/183 tests OK.**
+**Status: PASS — 186/186 tests OK.**
 
 ```text
 $ python3 -m unittest discover -s tests
-Ran 183 tests in 31.871s
+Ran 186 tests in 44.542s
 
 OK
 ```
 
-Suite breakdown: diff_parser 32 · registry_audit 21 (incl. live registry) · analyzer 52 · detonator 16 · canary_env 14 · reporter 20 · CLI 18 · **E2E detonation 10 (real installs/imports, no mocks)**.
+Suite breakdown: diff_parser 32 · registry_audit 21 (incl. live registry) · analyzer 52 · detonator 16 · canary_env 14 · reporter 20 · CLI 19 · **E2E detonation 12 (real installs/imports, no mocks)**.
 
 E2E proof points (all real subprocess execution):
 - `npm-cred-stealer` → blocked, `CBX-001` + `CBX-004`, annotation `package.json:5`
 - `npm-import-stealth` → install stage clean, caught **only** at import stage (`CBX-001 [import]`)
 - `reqeusts==2.31.0` → live 404 → `CBX-005`, annotation `requirements.txt:1`, exit 1
-- `lodash` / `requests` → full detonation, **0 findings**, exit 0 (NFR-02)
+- NFR-02 zero-FP list verified by real detonation: `lodash`, `requests`, `esbuild` (real postinstall dropping platform binaries), `fastapi`, `pydantic` → 0 findings, exit 0
+- Missing detonation tooling never passes silently → `CBX-ERR` `DETONATION_UNAVAILABLE` advisory
 - Remediation tail ≤ 3,500 bytes on real failing output (NFR-07)
 - Exit contract 0/1/2 verified end-to-end
 
@@ -119,8 +120,9 @@ Additional hardening verified: dynamic package names reach Stage B only via the 
 
 | Scenario | Target | Measured (macOS, no strace; microVM adds strace overhead) |
 |----------|--------|------------------------------------------------------------|
-| Fast path (no dep changes) | < 2 s | ~0.4 s (git diff + parse only) |
+| Fast path (no dep changes) | < 2 s | **0.16 s** (12× under budget; git diff + parse only) |
 | Single local fixture package | < 25 s | ~1.5 s |
+| Registry-only slopsquat block (`reqeusts`) | < 25 s | ~2.9 s wall including live PyPI 404 |
 | 10 popular packages | < 90 s | bounded by 45 s install + 10 s import caps per package; the 25-package default cap and the 15 m check timeout bound the worst case |
 
 ## Determinism (NFR-06)
