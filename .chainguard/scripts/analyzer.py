@@ -70,6 +70,7 @@ HOOK_NETWORK_OPS = frozenset(
         "socket.connect",
         "dns.lookup",
         "dns.promises.lookup",
+        "shim.connect",
     }
 )
 
@@ -83,6 +84,7 @@ HOOK_EXEC_OPS = frozenset(
         "child_process.execFileSync",
         "child_process.fork",
         "subprocess.Popen",
+        "shim.execve",
     }
 )
 
@@ -100,6 +102,8 @@ HOOK_READ_OPS = frozenset(
         "io.open:w",
         "os.open",
         "os.open:w",
+        "shim.open",
+        "shim.openat",
     }
 )
 
@@ -292,13 +296,16 @@ def parse_hook_file(log_path: Path) -> tuple[dict[str, str], ...]:
         except json.JSONDecodeError:
             continue
         if isinstance(payload, dict) and "op" in payload:
-            events.append(
-                {
-                    "ts": str(payload.get("ts", "")),
-                    "op": str(payload.get("op", "")),
-                    "target": str(payload.get("target", "")),
-                }
-            )
+            event = {
+                "ts": str(payload.get("ts", "")),
+                "op": str(payload.get("op", "")),
+                "target": str(payload.get("target", "")),
+            }
+            # Shim events carry syscall metadata the policy engine needs.
+            for extra_key in ("flags", "result"):
+                if extra_key in payload:
+                    event[extra_key] = str(payload[extra_key])
+            events.append(event)
     return tuple(events)
 
 
@@ -660,7 +667,10 @@ def evaluate_detonation(
     for event in events:
         target = _event_target(event)
         op = event.get("op") or event.get("call") or ""
-        if event.get("call") == "execve" and target in dropped_executables:
+        if (
+            (event.get("call") == "execve" or event.get("op") == "shim.execve")
+            and target in dropped_executables
+        ):
             exec_evidence.append(f"execve({target}) — executed a binary dropped during detonation")
         if op in HOOK_EXEC_OPS:
             for pattern in MALICIOUS_EXEC_PATTERNS:

@@ -30,6 +30,8 @@ STRACE_FLAG_SET = "openat,open,connect,execve,unlink,rename,chmod"
 INSTALL_TIMEOUT_SEC = 45
 IMPORT_TIMEOUT_SEC = 10
 STDERR_TAIL_CHARS = 4000
+SHIM_SOURCE = "canarybox_shim.c"
+SHIM_LIBRARY = "canarybox_shim.so"
 
 NODE_STAGE_B_SCRIPT = (
     "const p=process.env.CANARYBOX_TARGET_PKG;"
@@ -62,6 +64,45 @@ def probe_strace() -> bool:
     except (OSError, subprocess.TimeoutExpired):
         return False
     return proc.returncode == 0
+
+
+def build_ld_preload_shim(hooks_dir: Path, work_dir: Path) -> Path | None:
+    """Compile the syscall shim when strace is unavailable.
+
+    On hardened microVMs ptrace can be denied; the LD_PRELOAD shim then
+    provides kernel-adjacent telemetry (open/openat/connect/execve) for
+    shell utilities and native binaries the runtime hooks never see.
+    Returns ``None`` honestly when not on Linux, the source is missing,
+    or no compiler is available — callers must not claim the layer.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    source = hooks_dir / SHIM_SOURCE
+    if not source.is_file():
+        return None
+    compiler = shutil.which("gcc") or shutil.which("cc")
+    if not compiler:
+        return None
+    out = work_dir / SHIM_LIBRARY
+    try:
+        proc = subprocess.run(
+            [
+                compiler, "-shared", "-fPIC", "-O2",
+                # A security shim must never ship with an implicitly
+                # declared libc function (classic int->pointer truncation
+                # segfault); fail the build instead of logging garbage.
+                "-Werror=implicit-function-declaration",
+                "-o", str(out), str(source), "-ldl",
+            ],
+            capture_output=True,
+            timeout=90,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0 or not out.is_file():
+        return None
+    return out
 
 
 def resolve_allowed_ips(allowed_hosts: set[str]) -> frozenset[str]:
@@ -108,6 +149,7 @@ def build_sandbox_env(
     ecosystem: Literal["npm", "pypi"],
     extra_pythonpath: Path | None = None,
     target_pkg: str | None = None,
+    shim_path: Path | None = None,
 ) -> dict[str, str]:
     """Scrubbed environment: only PATH/HOME/TMPDIR/LANG plus hook variables."""
     canary_home = Path(canary_home).resolve()
@@ -120,6 +162,8 @@ def build_sandbox_env(
         "LANG": os.environ.get("LANG", "C.UTF-8"),
         "CANARYBOX_HOOK_LOG": str(hook_log),
     }
+    if shim_path is not None:
+        env["LD_PRELOAD"] = str(Path(shim_path).resolve())
     if ecosystem == "npm":
         hook = hooks_dir / "node_hook.cjs"
         if hook.is_file():
@@ -210,13 +254,16 @@ def _parse_jsonl(path: Path) -> tuple[dict[str, str], ...]:
         except json.JSONDecodeError:
             continue
         if isinstance(payload, dict) and "op" in payload:
-            events.append(
-                {
-                    "ts": str(payload.get("ts", "")),
-                    "op": str(payload.get("op", "")),
-                    "target": str(payload.get("target", "")),
-                }
-            )
+            event = {
+                "ts": str(payload.get("ts", "")),
+                "op": str(payload.get("op", "")),
+                "target": str(payload.get("target", "")),
+            }
+            # Shim events carry syscall metadata the policy engine needs.
+            for extra_key in ("flags", "result"):
+                if extra_key in payload:
+                    event[extra_key] = str(payload[extra_key])
+            events.append(event)
     return tuple(events)
 
 
@@ -278,7 +325,11 @@ def _canonicalize_events(events: tuple[dict[str, str], ...], sandbox: Path) -> t
 
 
 def detonate_npm_package(
-    pkg: PackageChange, repo_root: Path, hooks_dir: Path, use_strace: bool
+    pkg: PackageChange,
+    repo_root: Path,
+    hooks_dir: Path,
+    use_strace: bool,
+    shim_path: Path | None = None,
 ) -> list[DetonationResult]:
     """Detonate one npm package at install-time, then import-time."""
     sandbox = Path(tempfile.mkdtemp(prefix="canarybox-work-"))
@@ -299,7 +350,7 @@ def detonate_npm_package(
             encoding="utf-8",
         )
         spec = _npm_install_spec(pkg, repo_root)
-        env = build_sandbox_env(canary_home, hooks_dir, install_hook_log, "npm")
+        env = build_sandbox_env(canary_home, hooks_dir, install_hook_log, "npm", shim_path=shim_path)
 
         before_home = snapshot_paths([canary_home])
         before_hooks = snapshot_paths([git_hooks])
@@ -343,7 +394,7 @@ def detonate_npm_package(
         if exit_a == 0 and not timed_a:
             result_b = _detonate_npm_import(
                 pkg, sandbox, canary_home, hooks_dir, git_hooks, use_strace,
-                import_hook_log, import_strace_log, tmp_root,
+                import_hook_log, import_strace_log, tmp_root, shim_path,
             )
             if result_b is not None:
                 results.append(result_b)
@@ -375,9 +426,10 @@ def _detonate_npm_import(
     hook_log: Path,
     strace_log: Path,
     tmp_root: Path,
+    shim_path: Path | None = None,
 ) -> DetonationResult | None:
     target = _installed_package_name(sandbox, pkg.name)
-    env = build_sandbox_env(canary_home, hooks_dir, hook_log, "npm", target_pkg=target)
+    env = build_sandbox_env(canary_home, hooks_dir, hook_log, "npm", target_pkg=target, shim_path=shim_path)
     before_home = snapshot_paths([canary_home])
     before_hooks = snapshot_paths([git_hooks])
     before_tmp = snapshot_tmp_executables(tmp_root)
@@ -468,7 +520,11 @@ def discover_pypi_import_names(target_dir: Path, dist_name: str) -> list[str]:
 
 
 def detonate_pypi_package(
-    pkg: PackageChange, repo_root: Path, hooks_dir: Path, use_strace: bool
+    pkg: PackageChange,
+    repo_root: Path,
+    hooks_dir: Path,
+    use_strace: bool,
+    shim_path: Path | None = None,
 ) -> list[DetonationResult]:
     """Detonate one PyPI package at install-time, then import-time."""
     sandbox = Path(tempfile.mkdtemp(prefix="canarybox-work-"))
@@ -488,7 +544,7 @@ def detonate_pypi_package(
         py_packages.mkdir(parents=True, exist_ok=True)
 
         spec = _pypi_install_spec(pkg, repo_root)
-        env = build_sandbox_env(canary_home, hooks_dir, install_hook_log, "pypi")
+        env = build_sandbox_env(canary_home, hooks_dir, install_hook_log, "pypi", shim_path=shim_path)
 
         before_home = snapshot_paths([canary_home])
         before_hooks = snapshot_paths([git_hooks])
@@ -535,6 +591,7 @@ def detonate_pypi_package(
                 env_b = build_sandbox_env(
                     canary_home, hooks_dir, import_hook_log, "pypi",
                     extra_pythonpath=py_packages, target_pkg=",".join(names[:5]),
+                    shim_path=shim_path,
                 )
                 before_home_b = snapshot_paths([canary_home])
                 before_hooks_b = snapshot_paths([git_hooks])

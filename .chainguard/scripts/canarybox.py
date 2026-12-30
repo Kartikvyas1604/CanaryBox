@@ -25,6 +25,7 @@ import argparse
 import os
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -44,7 +45,7 @@ if str(SCRIPTS_DIR) not in sys.path:
 from analyzer import evaluate_detonation, evaluate_registry_verdict, load_allowlist  # noqa: E402
 from canary_env import canary_tails  # noqa: E402
 from diff_parser import collect_package_changes, resolve_base_ref  # noqa: E402
-from detonator import detonate_npm_package, detonate_pypi_package, probe_strace, resolve_allowed_ips  # noqa: E402
+from detonator import build_ld_preload_shim, detonate_npm_package, detonate_pypi_package, probe_strace, resolve_allowed_ips  # noqa: E402
 from models import Finding, PackageChange, RegistryVerdict  # noqa: E402
 from registry_audit import (  # noqa: E402
     InMemoryReputationCache,
@@ -174,6 +175,45 @@ def run_pipeline(
             file=sys.stderr,
         )
 
+    # Kernel-adjacent fallback telemetry: when ptrace/strace is denied,
+    # compile the LD_PRELOAD shim so shell utilities and native binaries
+    # are still covered.  None (honest) when compilation is impossible.
+    shim_dir: Path | None = None
+    shim_path: Path | None = None
+    if not use_strace:
+        shim_dir = Path(tempfile.mkdtemp(prefix="canarybox-shim-"))
+        shim_path = build_ld_preload_shim(HOOKS_DIR, shim_dir)
+        if shim_path is not None and "ld_preload_shim" not in layers:
+            layers.append("ld_preload_shim")
+
+    try:
+        return _run_detonations(
+            repo_root, resolved_base, head_ref, strict, allowlist_path,
+            json_out, max_packages, started, use_strace, layers,
+            selected, skipped, shim_path,
+        )
+    finally:
+        if shim_dir is not None:
+            shutil.rmtree(shim_dir, ignore_errors=True)
+
+
+def _run_detonations(
+    repo_root: Path,
+    resolved_base: str | None,
+    head_ref: str,
+    strict: bool,
+    allowlist_path: Path | None,
+    json_out: Path | None,
+    max_packages: int,
+    started: float,
+    use_strace: bool,
+    layers: list[str],
+    selected: list[PackageChange],
+    skipped: list[PackageChange],
+    shim_path: Path | None,
+) -> int:
+    """Registry audit + detonation + analysis + report (shim already built)."""
+
     allowed_pkgs, allowlist_hosts = load_allowlist(allowlist_path)
     allowed_hosts = frozenset(set(REGISTRY_HOSTS) | set(allowlist_hosts))
     allowed_ips = resolve_allowed_ips(set(allowed_hosts))
@@ -194,9 +234,9 @@ def run_pipeline(
 
     for change in selected:
         if change.ecosystem == "npm":
-            results = detonate_npm_package(change, repo_root, HOOKS_DIR, use_strace=use_strace)
+            results = detonate_npm_package(change, repo_root, HOOKS_DIR, use_strace=use_strace, shim_path=shim_path)
         else:
-            results = detonate_pypi_package(change, repo_root, HOOKS_DIR, use_strace=use_strace)
+            results = detonate_pypi_package(change, repo_root, HOOKS_DIR, use_strace=use_strace, shim_path=shim_path)
         for result in results:
             findings.extend(
                 evaluate_detonation(result, canary_paths, allowed_pkgs, allowed_hosts, allowed_ips)
