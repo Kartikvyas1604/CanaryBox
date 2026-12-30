@@ -203,7 +203,12 @@ class TestSlopsquatE2E(E2ECase):
 
 
 class TestBenignPackagesE2E(E2ECase):
-    """NFR-02: real popular packages must produce ZERO blocking findings."""
+    """NFR-02: real popular packages must produce ZERO blocking findings.
+
+    Covers the spec's exact false-positive-proof list end to end: the
+    packages are really installed and really imported, with hooks +
+    SHA-256 diffing watching for any canary, persistence, execution, or
+    egress violation."""
 
     @unittest.skipUnless(network_available(), "live registry not reachable")
     def test_lodash_passes_clean(self) -> None:
@@ -235,6 +240,43 @@ class TestBenignPackagesE2E(E2ECase):
         code, out = self.run_pipeline()
         self.assertEqual(code, 0, out)
         self.assertIn("PASSING", out)
+
+    @unittest.skipUnless(network_available(), "live registry not reachable")
+    def test_esbuild_passes_clean(self) -> None:
+        """esbuild runs a real postinstall that drops binaries — must not FP."""
+        self.commit(
+            {
+                "package.json": json.dumps(
+                    {
+                        "name": "app-under-test",
+                        "private": True,
+                        "dependencies": {"esbuild": "^0.21.0"},
+                    },
+                    indent=2,
+                )
+            },
+            "add esbuild",
+        )
+        code, out = self.run_pipeline()
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASSING", out)
+        self.assertNotIn("CBX-002", out)  # dropped-binary persistence rule
+        self.assertNotIn("CBX-003", out)  # execution rule
+        self.assertNotIn("CBX-004", out)  # egress rule
+
+    @unittest.skipUnless(network_available(), "live registry not reachable")
+    def test_fastapi_and_pydantic_pass_clean(self) -> None:
+        self.commit(
+            {
+                "requirements.txt": "fastapi==0.111.0\npydantic==2.7.0\n",
+            },
+            "add fastapi+pydantic",
+        )
+        code, out = self.run_pipeline()
+        self.assertEqual(code, 0, out)
+        self.assertIn("PASSING", out)
+        self.assertNotIn("CBX-001", out)
+        self.assertNotIn("CBX-004", out)
 
 
 class TestMonorepoE2E(E2ECase):
