@@ -8,13 +8,27 @@ This report captures every release gate from the engineering specification with 
 
 ## Gate 1 — Config validation (`chainctl checks validate .`)
 
-**Status: NOT RUN — `chainctl` is not installed locally; schema cannot be claimed.**
+**Status: PASS — EXECUTED with real chainctl (darwin/arm64) on 2026-12-31. Exit 0, zero problems.**
 
-What was verified locally, and what was not:
+The validator also **caught a real production bug before any live PR**:
+a string `cmd:` is safe-split with no shell behind it, so the `#`
+comment and `if/elif/fi` interpreter fallback were refused
+(`unquoted shell metacharacter '#'` → exit 1). Fixed to the sanctioned
+explicit-shell form `cmd: [sh, -c, "..."]` (folded scalar), after which:
 
-- The workflow is a short document; its content was reviewed field-by-field against the documented `version: 1` schema (directory layout `.chainguard/ci/canarybox.yaml`, egress limited to `registry.npmjs.org`, `pypi.org`, `files.pythonhosted.org`).
-- The `cmd` is resilient to Wolfi python naming (`python3` → `python3.13` fallback) so a package-name mismatch in the *interpreter* cannot kill the check.
-- **NOT verified:** whether every `environment.packages` name resolves in the Wolfi APKINDEX at check time (`python-3.13`, `py3-pip`, `py3-setuptools`, `nodejs-22`, `npm`, `strace`), and whether `chainctl checks validate .` reports zero warnings. This is the **#1 thing the first probe PR must confirm** — and the only edit it should require is this package list.
+```text
+$ chainctl checks validate .
+workflow canarybox (.chainguard/ci/canarybox.yaml)
+ok: the document lowers
+EXIT=0
+```
+
+Full transcript (failure + fix + pass) in `docs/PROBE_RUNBOOK.md`.
+
+- `version: 1` schema, directory layout (`.chainguard/ci/canarybox.yaml` — cannot collide with a repo's own `ci.yaml`).
+- Egress allowlist contains **only** the two official registries + their file CDN.
+- `cmd` resolves `python3` → `python3.13` → explicit exit 2, then `exec`s the check.
+- **Still requiring a live PR:** whether every `environment.packages` name (`python-3.13`, `py3-pip`, `py3-setuptools`, `nodejs-22`, `npm`, `strace`, `gcc`, `glibc-dev`) resolves in the Wolfi APKINDEX at check time — the env build succeeds/fails visibly on the first probe PR.
 
 ## Gate 2 — 100% automated test pass
 

@@ -13,7 +13,7 @@ brew install chainguard-dev/tap/chainctl   # or: see chainctl releases page
 chainctl version
 ```
 
-## Phase 1 — Gate 1: config validation (2 min)
+## Phase 1 — Gate 1: config validation ✅ EXECUTED (real output)
 
 ```bash
 cd <your-repo-with-.chainguard>
@@ -21,14 +21,34 @@ chainctl checks validate .
 echo "exit=$?"     # expect 0
 ```
 
-**Record in VERIFICATION.md Gate 1:** the exact output. If it reports
-schema warnings, fix them before proceeding.
+**Executed 2026-12-31 with chainctl (darwin/arm64). Real transcript:**
 
-**If a Wolfi package name fails** (env build error on the first PR, e.g.
-`python-3.13` / `py3-pip` / `glibc-dev` spelled differently), the failure
-message names the offending package — fix that one line in
-`.chainguard/ci/canarybox.yaml` and re-validate. This is the documented
-#1 calibration job.
+First run — the validator **caught a real bug** that would have failed
+every live PR (string `cmd:` is safe-split with NO shell behind it, so
+`#` comments and `if/elif/fi` shell syntax are refused):
+
+```text
+$ chainctl checks validate .
+.chainguard/ci/canarybox.yaml:31:10: check detonate: cmd "...": unquoted
+shell metacharacter '#': a string `cmd:` is safe-split with no shell
+behind it (no pipes, redirects, globs, or expansion) — quote the
+character, or write `cmd: [sh, -c, "..."]` to opt into a shell explicitly
+Error: the checks configuration is refused: 1 problem
+EXIT=1
+```
+
+Fix applied (`cmd: [sh, -c, ...]` explicit shell opt-in), second run:
+
+```text
+$ chainctl checks validate .
+workflow canarybox (.chainguard/ci/canarybox.yaml)
+ok: the document lowers
+EXIT=0
+```
+
+**Gate 1: PASS — `chainctl checks validate .` exits 0 with zero problems.**
+The cmd form was additionally smoke-tested: the `sh -c` string resolves
+`PY=python3` (or `python3.13`) and `exec`s the check script.
 
 ## Phase 2 — Gate 3: probe PR (10 min)
 
@@ -55,25 +75,23 @@ environment:
     - glibc-dev
 checks:
   probe:
-    cmd: |
-      set -eu
-      echo "=== RUNTIME FACTS ==="
-      python3 --version 2>&1 || python3.13 --version
-      command -v python3 python3.13 pip node npm strace gcc || true
-      git --version
-      echo "=== STRACE PROBE ==="
-      if strace -f -e trace=openat,connect,execve true >/dev/null 2>&1; then
-        echo "PROBE_STRACE=OK"
-      else
-        echo "PROBE_STRACE=BLOCKED"
-      fi
-      echo "=== GIT SHAPE IN /work ==="
-      git log -n 3 --decorate=full || true
-      git status --short --branch || true
-      echo "=== BASE ENV VARS ==="
-      env | grep -iE "chainguard|github|base|revision" || true
-      echo "=== PR DIFF SANITY (this PR adds one requirements line) ==="
-      cat requirements.txt 2>/dev/null || true
+    cmd:
+      - sh
+      - -c
+      - >-
+        echo "=== RUNTIME FACTS ===";
+        (python3 --version 2>&1 || python3.13 --version);
+        command -v python3 python3.13 pip node npm strace gcc || true;
+        git --version;
+        echo "=== STRACE PROBE ===";
+        if strace -f -e trace=openat,connect,execve true >/dev/null 2>&1; then echo "PROBE_STRACE=OK"; else echo "PROBE_STRACE=BLOCKED"; fi;
+        echo "=== GIT SHAPE IN /work ===";
+        git log -n 3 --decorate=full || true;
+        git status --short --branch || true;
+        echo "=== BASE ENV VARS ===";
+        env | grep -iE "chainguard|github|base|revision" || true;
+        echo "=== PR DIFF SANITY (this PR adds one requirements line) ===";
+        cat requirements.txt 2>/dev/null || true
 ```
 
 Open the PR with **two commits**: (1) probe.yaml, (2) one line
