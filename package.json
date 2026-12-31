@@ -1,0 +1,8 @@
+{
+  "name": "matrix-3-lockfile",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "debug": "^4.3.4"
+  }
+}
