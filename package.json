@@ -1,0 +1,8 @@
+{
+  "name": "matrix-5-attack",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "npm-cred-stealer": "file:./tests/fixtures/npm-cred-stealer"
+  }
+}
