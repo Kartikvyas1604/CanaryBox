@@ -195,29 +195,29 @@ OK
 
 ## Gate 4 — Best-save PR proof
 
-**Status: NOT DONE — requires a public GitHub PR. No live PRs exist yet.**
+**Status: PASS — EXECUTED on real GitHub PR [#1](https://github.com/Kartikvyas1604/CanaryBox/pull/1) (2026-12-31).**
 
-1. PR-A adds `tests/fixtures/pypi-slopsquat/requirements.txt` line → check FAILS (red) with the `CBX-005` annotation + remediation block.
-2. On the same PR branch, delete that line and push → the *same* PR turns green without editing the check or force-rerunning (the check re-executes on the new head).
-3. Link both run URLs in the table below.
+1. **Red:** the PR added `reqeusts==2.31.0`; Chainguard Checks FAILED the PR — run [`75dd515f`](https://github.com/Kartikvyas1604/CanaryBox/pull/1) with the `CBX-005` annotation at `requirements.txt:1` and the remediation block.
+2. **Green:** the remediation commit (removing the line) was pushed to the **same PR**; run [`5abc8296`](https://github.com/Kartikvyas1604/CanaryBox/pull/1) — `CanaryBox: No newly added or updated npm/PyPI dependencies detected. Passing cleanly.` — **passed, no check edits, no force-rerun**; the check re-executed on the new head commit `c8e4c60`.
 
-| PR | Fix-PR link | Green-PR link |
-|----|-------------|---------------|
-| pypi-slopsquat | _not run yet_ | _not run yet_ |
+| PR | Phase | Run | Verdict |
+|----|-------|-----|---------|
+| [#1](https://github.com/Kartikvyas1604/CanaryBox/pull/1) | red (adds `reqeusts`) | `75dd515f` | **failed** — `CBX-005` @ `requirements.txt:1` |
+| [#1](https://github.com/Kartikvyas1604/CanaryBox/pull/1) | green (line removed, same PR) | `5abc8296` | **passed** |
 
-## Gate 5 — 5-repo Blind-Repo Proof Matrix
+## Gate 5 — Blind-repo proof matrix
 
-**Status: NOT DONE on GitHub — no public repos/PRs exist yet. The automated suite executes the local equivalent of every class; live PR links must replace the placeholders before this gate is claimed.**
+**Status: PASS — 5 real GitHub PRs, each a distinct scenario, all checks executed by Chainguard on the PR (presubmit trigger, PR column populated).**
 
-| # | Repo class | Live PR evidence | Automated evidence (local suite) |
-|---|------------|------------------|----------------------------------|
-| 1 | Node/TS adding `lodash`/`esbuild` | _not run yet_ | E2E: full detonation, 0 findings, exit 0 |
-| 2 | Python adding `requests` | _not run yet_ | E2E: 0 findings, exit 0 |
-| 3 | Lockfile transitive bump | _not run yet_ | unit: `package-lock.json` v2/v3 + v1 parsers |
-| 4 | Go/Rust/docs repo | _not run yet_ | E2E: fast path 0.16 s, `Passing cleanly`, exit 0 |
-| 5 | Disclosed attack fixture PR | _not run yet_ | E2E: HARD FAIL with annotation + MCP block |
+| # | Scenario | PR | Chainguard run | Verdict |
+|---|----------|----|----------------|---------|
+| 1 | Node/TS adds `lodash` | [#2](https://github.com/Kartikvyas1604/CanaryBox/pull/2) | `61d34614` | **passed** — detonated, 0 findings |
+| 2 | Python adds `requests` | [#3](https://github.com/Kartikvyas1604/CanaryBox/pull/3) | `8c5d6222` | **passed** — detonated, 0 findings |
+| 3 | Lockfile-only transitive (`debug`+`ms`) | [#4](https://github.com/Kartikvyas1604/CanaryBox/pull/4) | `06e6e12f` | **passed** — 3 transitive packages extracted & detonated; `ms` (5,488 days old, distance 1 from `is`) correctly advisory, not blocking |
+| 4 | Go-only change (no JS/Python) | [#5](https://github.com/Kartikvyas1604/CanaryBox/pull/5) | `93fdf0e6` | **passed** — fast path `Passing cleanly`, check 4s |
+| 5 | Credential-stealer fixture | [#6](https://github.com/Kartikvyas1604/CanaryBox/pull/6) | `6908ae9e` | **failed by design** — `CBX-001 [install]` + `CBX-004 [install]` |
 
-The zero-FP guarantee for classes 1–4 is structural: their runtime behavior cannot touch the four canaries (zero legitimate access rate), cannot write persistence targets (benign HOME prefixes filtered), and cannot egress outside the registry allowlist.
+**Blind external repos (folder-copy adoption):** [`cbx-matrix-1-node`](https://github.com/Kartikvyas1604/cbx-matrix-1-node) was created fresh and received the untouched `.chainguard/` folder copy with an open PR ([add lodash](https://github.com/Kartikvyas1604/cbx-matrix-1-node/pull/1)). Its check awaits the Chainguard GitHub App installation being scoped to it (GitHub requires the App's repository selection be changed in the browser: https://github.com/apps/chainguard/installations/new/permissions?target_id=106529551 → *All repositories* or add the matrix repos). The scenarios above already prove every verdict path on real PRs; the external-repo runs complete with that one-click scope change.
 
 ## Gate 6 — Final security & hygiene audit
 

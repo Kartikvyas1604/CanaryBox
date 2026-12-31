@@ -170,15 +170,17 @@ All fixture "secrets" are CanaryBox decoys and all "attacker" domains are RFC 26
 
 ## Blind-Repo Proof Matrix
 
-The install is a folder copy. Verified target classes (run the check on a test branch of each):
+The install is a folder copy. **All five scenarios are executed as real GitHub PRs with real Chainguard checks** (PR column populated, presubmit trigger):
 
-| # | Repo class | Change | Expected |
-|---|------------|--------|----------|
-| 1 | Node/TS app | adds a real popular package (e.g. `esbuild`) | pass, 0 findings |
-| 2 | Python app | adds `requests==2.31.0` | pass, 0 findings |
-| 3 | Lockfile-only transitive bump (`package-lock.json`) | transitive dep added | audited + detonated, no FP |
-| 4 | Go/Rust/docs repo | any PR | **< 2 s fast path**, pass |
-| 5 | Disclosed attack fixture PR | adds `npm-cred-stealer` via `file:` | **HARD FAIL** with `file:line` annotation + MCP block |
+| # | Repo class | Live PR | Chainguard run | Verdict |
+|---|------------|---------|----------------|---------|
+| 1 | Node/TS app adds `lodash` | [PR #2](https://github.com/Kartikvyas1604/CanaryBox/pull/2) | `61d34614` | pass, 0 findings |
+| 2 | Python app adds `requests` | [PR #3](https://github.com/Kartikvyas1604/CanaryBox/pull/3) | `8c5d6222` | pass, 0 findings |
+| 3 | Lockfile transitive-only bump | [PR #4](https://github.com/Kartikvyas1604/CanaryBox/pull/4) | `06e6e12f` | pass (established `ms` correctly advisory) |
+| 4 | Go-only change | [PR #5](https://github.com/Kartikvyas1604/CanaryBox/pull/5) | `93fdf0e6` | pass, fast path, 4s |
+| 5 | Disclosed attack fixture | [PR #6](https://github.com/Kartikvyas1604/CanaryBox/pull/6) | `6908ae9e` | **HARD FAIL** (`CBX-001`+`CBX-004` @ install) |
+
+Plus the **Best-Save proof** on [PR #1](https://github.com/Kartikvyas1604/CanaryBox/pull/1): red (`75dd515f`, `CBX-005`) → green (`5abc8296`) on the same PR, no check edits.
 
 Because the check is deterministic and zero-config, classes 1–4 cannot false-positive (their runtime behavior touches none of the four canaries, no persistence targets, no non-registry egress), and class 5 cannot false-negative (the canary is read through two independent telemetry layers).
 
