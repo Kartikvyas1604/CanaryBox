@@ -19,8 +19,10 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from canary_env import plant_canaries  # noqa: E402
+from models import PackageChange  # noqa: E402
 from detonator import (  # noqa: E402
     PYPI_STAGE_B_SCRIPT,
+    _allow_scripts_key,
     build_sandbox_env,
     discover_pypi_import_names,
     probe_strace,
@@ -190,6 +192,47 @@ class TestPypiImportDiscovery(unittest.TestCase):
         (self.tmp / "stray.dist-info").mkdir()
         names = discover_pypi_import_names(self.tmp, "mypkg")
         self.assertIn("mypkg", names)
+
+
+class TestAllowScriptsKey(unittest.TestCase):
+    """npm >= 12 matches allowScripts entries against the RESOLVED
+    identity: file/remote deps by their spec URL, registry deps by the
+    real package name — for npm: aliases that is the target, never the
+    alias folder name."""
+
+    def _pkg(self, name: str, version: str | None, raw_spec: str) -> PackageChange:
+        return PackageChange(
+            ecosystem="npm", name=name, version=version, raw_spec=raw_spec,
+            file_path="package.json", line_number=4,
+            is_transitive=False, is_local=False,
+        )
+
+    def test_local_file_spec_uses_resolved_path(self) -> None:
+        pkg = self._pkg("npm-cred-stealer", "file:/work/tests/fixtures/x", "file:/work/tests/fixtures/x")
+        self.assertEqual(_allow_scripts_key(pkg, "file:/work/tests/fixtures/x"), "file:/work/tests/fixtures/x")
+
+    def test_remote_tarball_uses_spec_url(self) -> None:
+        pkg = self._pkg("evil", "https://evil.invalid/p.tgz", "https://evil.invalid/p.tgz")
+        self.assertEqual(_allow_scripts_key(pkg, "evil@https://evil.invalid/p.tgz"), "evil@https://evil.invalid/p.tgz")
+
+    def test_git_url_uses_spec(self) -> None:
+        pkg = self._pkg("evil", "git+https://github.com/attacker/evil.git", "git+https://github.com/attacker/evil.git")
+        self.assertEqual(
+            _allow_scripts_key(pkg, "evil@git+https://github.com/attacker/evil.git"),
+            "evil@git+https://github.com/attacker/evil.git",
+        )
+
+    def test_registry_dep_uses_bare_name(self) -> None:
+        pkg = self._pkg("lodash", "^4.17.21", "^4.17.21")
+        self.assertEqual(_allow_scripts_key(pkg, "lodash@^4.17.21"), "lodash")
+
+    def test_npm_alias_uses_resolved_target_not_alias_name(self) -> None:
+        pkg = self._pkg("safe", "npm:evil@1.0.0", "npm:evil@1.0.0")
+        self.assertEqual(_allow_scripts_key(pkg, "safe@npm:evil@1.0.0"), "evil")
+
+    def test_scoped_npm_alias_uses_scoped_target(self) -> None:
+        pkg = self._pkg("alias", "npm:@scope/pkg@^2.0.0", "npm:@scope/pkg@^2.0.0")
+        self.assertEqual(_allow_scripts_key(pkg, "alias@npm:@scope/pkg@^2.0.0"), "@scope/pkg")
 
 
 class TestPyPIStageBScript(unittest.TestCase):

@@ -24,7 +24,7 @@ from typing import Literal
 
 from analyzer import parse_strace_file
 from canary_env import diff_snapshots, plant_canaries, snapshot_paths, snapshot_tmp_executables
-from models import DetonationResult, PackageChange
+from models import DetonationResult, PackageChange, resolve_npm_alias
 
 STRACE_FLAG_SET = "openat,open,connect,execve,unlink,rename,chmod"
 INSTALL_TIMEOUT_SEC = 45
@@ -324,6 +324,24 @@ def _canonicalize_events(events: tuple[dict[str, str], ...], sandbox: Path) -> t
     return tuple(out)
 
 
+def _allow_scripts_key(pkg: PackageChange, spec: str) -> str:
+    """The npm >= 12 allowScripts policy key that matches this install.
+
+    Per npm's script-allowed matcher (RFC npm/rfcs#868):
+      - local file: deps match by their resolved path spec;
+      - remote tarball / git deps match the URL (matchRemote compares
+        node.resolved against the spec);
+      - registry deps match the bare name — and for ``npm:`` aliases
+        that is the RESOLVED target package, never the alias folder
+        name (node.resolved carries the real registry URL).
+    """
+    if spec.startswith("file:"):
+        return spec
+    if "://" in spec or spec.startswith("git+"):
+        return spec
+    return resolve_npm_alias(pkg)[0]
+
+
 def detonate_npm_package(
     pkg: PackageChange,
     repo_root: Path,
@@ -349,11 +367,10 @@ def detonate_npm_package(
         # npm >= 12 gates lifecycle scripts behind an allowScripts policy
         # (RFC npm/rfcs#868) and blocks them by default.  Detonation
         # exists to RUN these scripts inside a disposable sandbox, so the
-        # policy allows exactly this package: the resolved file: spec for
-        # local dependencies (npm matches local deps by their resolved
-        # path), the bare name for registry ones.  npm 10 and older
-        # ignore the unknown manifest field harmlessly.
-        allow_scripts_key = spec if spec.startswith("file:") else pkg.name
+        # policy allows exactly this package under the key npm's matcher
+        # uses for it (see _allow_scripts_key).  npm 10 and older ignore
+        # the unknown manifest field harmlessly.
+        allow_scripts_key = _allow_scripts_key(pkg, spec)
         (sandbox / "package.json").write_text(
             json.dumps(
                 {
