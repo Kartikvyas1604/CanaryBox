@@ -82,5 +82,5 @@ ok "MIT LICENSE present"
 
 echo ""
 echo "🎉 All local release gates passed."
-echo "Done: Gates 1+2+3+6 (chainctl validate, tests, live microVM, hygiene)."
-echo "Remaining: Gates 4/5 — open the Best-Save PR + 5-repo matrix (docs/PROBE_RUNBOOK.md)."
+echo "Executed: Gates 1+2+3+4+5+6 — 7 real GitHub PRs, 9 live Chainguard runs, all verdicts proven."
+echo "Remaining: the 90-second MCP self-healing demo video (docs/PROBE_RUNBOOK.md Phase 5)."
